@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 도우미 · 정글 AI 게시판</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">목록</a>
+      <a href="/write.html">글쓰기</a>
+      <a href="/assistant.html">AI 도우미</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <form id="ask-form" class="card">
+      <label for="question">게시판에 물어보기</label>
+      <textarea id="question" style="min-height: 90px" placeholder="프로세스와 스레드 차이를 설명한 글을 찾아줘"></textarea>
+      <div class="actions"><button type="submit">질문하기</button></div>
+    </form>
+
+    <section class="card">
+      <h2 style="font-size: 17px; margin: 0">답변</h2>
+      <div id="answer" class="post-body empty">질문을 입력하면 게시판 글을 근거로 답변합니다.</div>
+    </section>
+
+    <section class="card">
+      <h2 style="font-size: 17px; margin: 0">참고 게시글</h2>
+      <ul id="sources" class="post-list" style="margin-top: 12px"></ul>
+    </section>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/assistant.js"></script>
+</body>
+</html>

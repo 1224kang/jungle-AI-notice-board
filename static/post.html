@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>게시글 · 정글 AI 게시판</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">목록</a>
+      <a href="/write.html">글쓰기</a>
+      <a href="/assistant.html">AI 도우미</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <p id="status" class="status">불러오는 중...</p>
+
+    <article id="post" class="card" hidden>
+      <div class="post-header">
+        <h1 id="post-title"></h1>
+        <div class="meta"><span id="post-author"></span><span id="post-date"></span></div>
+        <div id="post-tags" class="tags"></div>
+      </div>
+      <div id="post-body" class="post-body"></div>
+
+      <div class="section-title">
+        <h2>AI 요약</h2>
+        <button id="summary-btn" class="secondary" type="button">AI 요약</button>
+      </div>
+      <div id="summary" class="ai-box"></div>
+    </article>
+
+    <section id="comments-section" class="card" hidden>
+      <div class="section-title"><h2>댓글 <span id="comment-count"></span></h2></div>
+      <div id="comments"></div>
+
+      <form id="comment-form">
+        <label for="comment-author">작성자</label>
+        <input id="comment-author" maxlength="50" placeholder="student01">
+        <label for="comment-body">댓글</label>
+        <textarea id="comment-body" maxlength="2000" style="min-height: 80px"></textarea>
+        <p id="comment-error" class="error"></p>
+        <div class="actions"><button type="submit">댓글 작성</button></div>
+      </form>
+    </section>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/post.js"></script>
+</body>
+</html>
