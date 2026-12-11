@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>글쓰기 · 정글 AI 게시판</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">정글 AI 게시판</a>
+    <nav>
+      <a href="/">목록</a>
+      <a href="/write.html">글쓰기</a>
+      <a href="/assistant.html">AI 도우미</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <form id="post-form" class="card">
+      <label for="author">작성자</label>
+      <input id="author" maxlength="50" placeholder="student01">
+
+      <label for="title">제목</label>
+      <input id="title" maxlength="200" placeholder="질문이나 글의 핵심을 한 줄로">
+
+      <label for="body">본문</label>
+      <textarea id="body" maxlength="10000"></textarea>
+
+      <label for="tags">태그</label>
+      <input id="tags" placeholder="운영체제, 스레드, 문맥교환">
+      <p class="hint">쉼표로 구분, 최대 10개</p>
+
+      <p id="form-error" class="error"></p>
+      <div class="actions">
+        <button id="check-btn" class="secondary" type="button">AI로 점검</button>
+        <button type="submit">저장</button>
+      </div>
+
+      <div id="check-result" class="ai-box"></div>
+    </form>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/write.js"></script>
+</body>
+</html>
