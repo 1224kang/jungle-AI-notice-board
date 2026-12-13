@@ -1,6 +1,7 @@
 """SQLite 연결과 스키마 관리.
 
 테이블 구조: posts / comments / tags / post_tags (게시글-태그 N:M)
+          chunks (Day 2, RAG용 chunk + 임베딩 벡터)
 """
 import sqlite3
 from pathlib import Path
@@ -35,11 +36,27 @@ CREATE TABLE IF NOT EXISTS post_tags (
     PRIMARY KEY (post_id, tag_id)
 );
 
+-- Day 2: 게시글을 자른 chunk와 그 임베딩 벡터
+-- embedding: numpy float32 배열을 bytes로 저장 (vector_store.to_blob / from_blob)
+-- model: 어떤 임베딩 모델로 만든 벡터인지. 질문과 다른 모델이면 비교하면 안 됨
+CREATE TABLE IF NOT EXISTS chunks (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id    INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    chunk_idx  INTEGER NOT NULL,
+    title      TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    embedding  BLOB NOT NULL,
+    model      TEXT NOT NULL,
+    UNIQUE (post_id, chunk_idx)
+);
+
 CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_post_id ON chunks(post_id);
 CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at);
 """
 
 DROP_ALL = """
+DROP TABLE IF EXISTS chunks;
 DROP TABLE IF EXISTS post_tags;
 DROP TABLE IF EXISTS tags;
 DROP TABLE IF EXISTS comments;
