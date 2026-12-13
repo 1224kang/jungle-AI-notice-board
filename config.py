@@ -7,3 +7,12 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 DATABASE_PATH = os.getenv("DATABASE_PATH", str(BASE_DIR / "instance" / "board.db"))
+
+# Day 2: LLM / 임베딩 (Gemini 무료 등급)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+GEMINI_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
+
+# RAG chunk 설정 (글자 수 기준). 근거: seed 문서 중간값 324자 → 대부분 1 chunk, 긴 회고글만 분할
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "500"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "100"))
