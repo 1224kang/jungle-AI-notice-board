@@ -1,9 +1,8 @@
 """chunk와 임베딩 벡터를 SQLite의 chunks 테이블에 저장하고, 벡터 사이 유사도를 계산하는 모듈.
 
-    ★ 직접 구현할 함수: cosine_similarity, save_chunks, index_posts
+    ★ 직접 구현할 함수: cosine_similarity, save_chunks, index_posts (Day 2)
+                       search (Day 3)
     미리 구현한 함수:   to_blob, from_blob, load_chunks (단순 변환과 조회라서 먼저 만들어 둠)
-    Day 3에 추가할 함수: search(query_vec, k)
-                       load_chunks와 cosine_similarity로 점수를 매기고, 같은 게시글은 하나만 남긴다.
 
 테스트:  pytest tests/test_vector_store.py -v
 """
@@ -160,3 +159,65 @@ def index_posts(
     
     vectors = embedder.embed([c["text"] for c in chunks], task="document")
     return save_chunks(conn, chunks, vectors, embedder.model)
+
+
+# ---------- Day 3 ----------
+
+def search(
+    conn: sqlite3.Connection,
+    query_vec: np.ndarray,
+    model: str,
+    k: int = 3,
+) -> list[dict]:
+    """질문 벡터와 가장 비슷한 게시글 k개를 점수가 높은 순으로 돌려준다.
+
+    출력   load_chunks의 chunk dict에 "score"(float)를 더한 것의 리스트
+           [{"chunk_id", "post_id", "chunk_idx", "title", "text", "score"}, ...]
+
+    규칙
+        - model이 같은 chunk만 비교한다. (load_chunks가 이미 걸러 준다)
+        - 한 게시글이 여러 chunk로 나뉘었으면, 그 게시글에서 점수가 가장 높은 chunk 하나만 남긴다.
+          그래야 긴 글 하나가 top-k 자리를 여러 개 차지하지 않는다. (러닝로그 Day 2 "메타데이터" 2번)
+        - 그다음 점수 내림차순으로 정렬해서 앞에서 k개를 자른다.
+        - 저장된 chunk가 없으면 빈 리스트를 돌려준다.
+        - score는 numpy 타입이 아니라 파이썬 float로 넣는다. (나중에 JSON으로 내보내기 쉽게)
+
+    힌트
+        1. chunks, matrix = load_chunks(conn, model)
+        2. scores = cosine_similarity(query_vec, matrix)
+        3. np.argsort(scores)[::-1] 로 높은 점수부터 훑으면서,
+           이미 본 post_id는 건너뛴다. (set 하나면 됨)
+        4. 결과가 k개가 되면 멈춘다.
+    """
+    # TODO: 구현
+    chunks, matrix = load_chunks(conn, model)
+
+    if not chunks:
+        return []
+
+    scores = cosine_similarity(query_vec, matrix)
+    # np.argsort(scores)[::-1]  # [1, 3, 0, 2]  → 높은 점수부터
+    sorted_indices = np.argsort(scores)[::-1] 
+
+
+    results = []
+    seen_posts = set()
+
+    for idx in sorted_indices:
+        chunk = chunks[idx]
+        post_id = chunk["post_id"]
+
+        if post_id in seen_posts:
+            continue
+
+        seen_posts.add(post_id)
+
+        # 원본 딕셔너리 보호를 위해 복사 후 float 변환된 score 추가
+        item = dict(chunk)
+        item["score"] = float(scores[idx])
+        results.append(item)
+
+        if len(results) == k:
+            break
+
+    return results
