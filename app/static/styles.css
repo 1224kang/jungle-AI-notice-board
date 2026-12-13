@@ -82,9 +82,9 @@ ul { padding: 0; margin: 0; list-style: none; }
   color: inherit;
   text-align: left;
 }
-.navigation-button { font-weight: 700; }
+.navigation-button { font-weight: 700; text-decoration: none; }
 .navigation-button:hover, .tag-filter:hover { background: #234439; }
-.navigation-button[aria-pressed="true"], .tag-filter[aria-pressed="true"] {
+.navigation-button[aria-pressed="true"], .navigation-button[aria-current="page"], .tag-filter[aria-pressed="true"] {
   border-color: #416657;
   background: #2c5144;
 }
@@ -312,12 +312,37 @@ ul { padding: 0; margin: 0; list-style: none; }
 #detail-tags { margin-top: .7rem; }
 #detail-tags:empty { display: none; }
 .detail-body { margin-block: 1.2rem 1.65rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.post-summary { margin-bottom: 1.25rem; }
+#summary-result:not(:empty) {
+  margin-top: .65rem;
+  padding: .75rem .85rem;
+  border-radius: .55rem;
+  background: var(--canvas);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .comments { padding-top: 1rem; border-top: 1px solid var(--line); }
 .comments h3 { margin-bottom: .6rem; font-size: 1.15rem; }
 .comment-list { display: grid; gap: .55rem; }
 .comment-list li { padding: .7rem .85rem; border-radius: .55rem; background: var(--canvas); }
 .comment-list li p { margin-top: .2rem; overflow-wrap: anywhere; white-space: pre-wrap; }
 .comment-form { margin-top: 1.05rem; }
+
+.assistant-workspace { max-width: 54rem; }
+.assistant-workspace header h1 { font-size: clamp(2rem, 5vw, 3.15rem); letter-spacing: -.05em; }
+.assistant-workspace header p { color: var(--muted); }
+.assistant-form, .assistant-card {
+  margin-top: 1rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: .9rem;
+  background: var(--surface);
+}
+.assistant-form textarea { min-height: 6rem; }
+.assistant-card h2 { margin-bottom: .45rem; font-size: 1.15rem; }
+#assistant-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+#assistant-sources li + li { margin-top: .35rem; }
+#assistant-sources a { color: var(--accent); overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 12rem minmax(0, 1fr); }

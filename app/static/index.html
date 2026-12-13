@@ -21,6 +21,7 @@
           <span class="grid-icon" aria-hidden="true"></span>
           전체 게시글
         </button>
+        <a class="navigation-button" href="/assistant">AI 도우미</a>
       </nav>
       <section class="tag-navigation" aria-labelledby="tag-heading">
         <h2 id="tag-heading">태그</h2>
@@ -93,6 +94,10 @@
         <div class="post-meta" id="detail-meta"></div>
         <div class="tag-list" id="detail-tags"></div>
         <p class="detail-body" id="detail-body"></p>
+        <div class="post-summary">
+          <button class="button button-outline" type="button" id="summarize-post" aria-controls="summary-result">AI 요약</button>
+          <p id="summary-result" role="status" aria-atomic="true"></p>
+        </div>
         <section class="comments" aria-labelledby="comments-heading">
           <h3 id="comments-heading">댓글</h3>
           <p class="comment-empty" id="comment-empty">아직 댓글이 없어요.</p>

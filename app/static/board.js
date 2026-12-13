@@ -18,6 +18,8 @@ const detailDialog = document.querySelector("#detail-dialog");
 const detailHeading = document.querySelector("#detail-heading");
 const detailMessage = document.querySelector("#detail-message");
 const detailContent = document.querySelector("#detail-content");
+const summarizeButton = document.querySelector("#summarize-post");
+const summaryResult = document.querySelector("#summary-result");
 const commentList = document.querySelector("#comment-list");
 const commentForm = document.querySelector("#comment-form");
 const commentMessage = document.querySelector("#comment-message");
@@ -38,11 +40,11 @@ function element(tag, text, className) {
 }
 
 async function requestJson(path, options = {}) {
-  const { body, signal } = options;
+  const { body, signal, method = body ? "POST" : "GET" } = options;
   let response;
   try {
     response = await fetch(path, {
-      method: body ? "POST" : "GET",
+      method,
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
       signal,
@@ -216,6 +218,8 @@ async function openPost(id) {
   activePost = null;
   detailHeading.textContent = "게시글";
   setMessage(detailMessage, "게시글을 불러오는 중이에요.");
+  summarizeButton.disabled = false;
+  summaryResult.textContent = "";
   setMessage(commentMessage);
   commentForm.reset();
   detailContent.hidden = true;
@@ -238,6 +242,27 @@ async function openPost(id) {
     }
   }
 }
+
+summarizeButton.addEventListener("click", async () => {
+  const post = activePost;
+  if (post === null || summarizeButton.disabled) return;
+
+  summarizeButton.disabled = true;
+  summaryResult.textContent = "게시글을 요약하고 있어요.";
+  try {
+    const { summary } = await requestJson(`/api/posts/${encodeURIComponent(post.id)}/summary`, {
+      method: "POST",
+      signal: detailRequest.signal,
+    });
+    if (activePost === post && detailDialog.open) summaryResult.textContent = summary;
+  } catch (error) {
+    if (error.name !== "AbortError" && activePost === post && detailDialog.open) {
+      summaryResult.textContent = error.message;
+    }
+  } finally {
+    if (activePost === post && detailDialog.open) summarizeButton.disabled = false;
+  }
+});
 
 function trimmedFields(form, fields) {
   const data = new FormData(form);
@@ -311,3 +336,6 @@ allPostsButton.addEventListener("click", clearFilters);
 document.querySelector("#open-compose").addEventListener("click", openCompose);
 search.addEventListener("input", renderFeed);
 loadPosts();
+
+const linkedPost = new URLSearchParams(window.location.search).get("post");
+if (linkedPost && /^[1-9]\d*$/.test(linkedPost)) openPost(linkedPost);

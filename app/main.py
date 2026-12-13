@@ -6,13 +6,14 @@ from fastapi.staticfiles import StaticFiles
 
 from app.db import Base, engine
 from app.models import models
-from app.routers import comments, posts
+from app.routers import comments, posts, rag
 
 Base.metadata.create_all(bind=engine)  # Alembic으로 추후 변경
 
 app = FastAPI()
 app.include_router(posts.posts)
 app.include_router(comments.comments)
+app.include_router(rag.rag)
 
 static_directory = Path(__file__).with_name("static")
 app.mount("/static", StaticFiles(directory=static_directory), name="static")
@@ -21,3 +22,8 @@ app.mount("/static", StaticFiles(directory=static_directory), name="static")
 @app.get("/", include_in_schema=False)
 def read_board():
     return FileResponse(static_directory / "index.html")
+
+
+@app.get("/assistant", include_in_schema=False)
+def read_assistant():
+    return FileResponse(static_directory / "assistant.html")
