@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#19352d">
+  <title>정글 게시판</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/board.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#board">게시글 바로가기</a>
+  <div class="layout">
+    <aside class="sidebar" aria-label="게시판 탐색">
+      <button class="brand" type="button" id="brand-button">
+        <span class="brand-mark" aria-hidden="true">J</span>
+        <span>정글 게시판</span>
+      </button>
+      <nav class="navigation" aria-label="글 목록">
+        <button class="navigation-button" type="button" id="all-posts" aria-pressed="true">
+          <span class="grid-icon" aria-hidden="true"></span>
+          전체 게시글
+        </button>
+      </nav>
+      <section class="tag-navigation" aria-labelledby="tag-heading">
+        <h2 id="tag-heading">태그</h2>
+        <div class="tag-filters" id="tag-filters"></div>
+        <p class="sidebar-note" id="tag-empty" hidden>등록된 태그가 없어요.</p>
+      </section>
+    </aside>
+
+    <main id="board" class="workspace" tabindex="-1">
+      <div class="workspace-inner">
+        <header class="hero">
+          <div>
+            <h1>게시판</h1>
+            <p>공지와 스터디 소식을 공유하세요.</p>
+          </div>
+          <button class="button button-light" type="button" id="open-compose">
+            <span class="plus" aria-hidden="true">+</span> 글 쓰기
+          </button>
+        </header>
+
+        <section class="feed" aria-labelledby="feed-heading">
+          <div class="feed-toolbar">
+            <div class="feed-label">
+              <h2 id="feed-heading">전체 게시글</h2>
+              <span class="post-count" id="post-count" role="status" hidden></span>
+            </div>
+            <div class="search">
+              <span class="search-icon" aria-hidden="true"></span>
+              <input id="search" type="search" aria-label="게시글 검색" placeholder="제목, 작성자, 태그 검색">
+            </div>
+          </div>
+          <div class="feed-state" id="feed-state">
+            <strong id="feed-message" role="status">게시글을 불러오는 중이에요.</strong>
+            <p id="feed-hint" hidden></p>
+            <button class="button button-outline" type="button" id="feed-action" hidden></button>
+          </div>
+          <ul class="post-list" id="post-list" aria-label="게시글 목록" hidden></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="panel" id="compose-dialog" aria-labelledby="compose-heading">
+    <header class="panel-header">
+      <h2 id="compose-heading">글 쓰기</h2>
+      <button class="close-button" type="button" data-close aria-label="글쓰기 닫기">×</button>
+    </header>
+    <form class="panel-body form" id="compose-form">
+      <label>제목 <input name="title" required maxlength="100" autofocus></label>
+      <label>작성자 <input name="author" required maxlength="20" autocomplete="nickname"></label>
+      <label>내용 <textarea name="body" required maxlength="255" rows="5"></textarea></label>
+      <label>태그 <input name="tags" placeholder="예: 공지, 스터디" aria-describedby="tag-hint"></label>
+      <p class="field-hint" id="tag-hint">쉼표로 태그를 구분해요. 새 태그도 입력할 수 있어요.</p>
+      <p class="form-message" id="compose-message" role="alert" hidden></p>
+      <footer class="form-actions">
+        <button class="button button-outline" type="button" data-close>취소</button>
+        <button class="button button-primary" type="submit">게시하기</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="panel panel-detail" id="detail-dialog" aria-labelledby="detail-heading">
+    <header class="panel-header">
+      <h2 id="detail-heading" tabindex="-1" autofocus>게시글</h2>
+      <button class="close-button" type="button" data-close aria-label="게시글 닫기">×</button>
+    </header>
+    <div class="panel-body">
+      <p id="detail-message" role="status"></p>
+      <div id="detail-content" hidden>
+        <div class="post-meta" id="detail-meta"></div>
+        <div class="tag-list" id="detail-tags"></div>
+        <p class="detail-body" id="detail-body"></p>
+        <section class="comments" aria-labelledby="comments-heading">
+          <h3 id="comments-heading">댓글</h3>
+          <p class="comment-empty" id="comment-empty">아직 댓글이 없어요.</p>
+          <ul class="comment-list" id="comment-list"></ul>
+          <form class="form comment-form" id="comment-form">
+            <label>작성자 <input name="author" required maxlength="20" autocomplete="nickname"></label>
+            <label>댓글 <textarea name="body" required maxlength="255" rows="3"></textarea></label>
+            <p class="form-message" id="comment-message" role="alert" hidden></p>
+            <div class="form-actions">
+              <button class="button button-primary" type="submit">댓글 등록</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

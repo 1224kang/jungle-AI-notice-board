@@ -1,7 +1,23 @@
-from fastapi import FastAPI 
+from pathlib import Path
 
-app=FastAPI()
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
-@app.get("/")
-def read_root():
-    return {"Hello": "World"}
+from app.db import Base, engine
+from app.models import models
+from app.routers import comments, posts
+
+Base.metadata.create_all(bind=engine)  # Alembic으로 추후 변경
+
+app = FastAPI()
+app.include_router(posts.posts)
+app.include_router(comments.comments)
+
+static_directory = Path(__file__).with_name("static")
+app.mount("/static", StaticFiles(directory=static_directory), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def read_board():
+    return FileResponse(static_directory / "index.html")
