@@ -8,7 +8,17 @@
 
 ### 오늘 직접 구현한 것
 
-- 
+| 파일 | 함수 | 하는 일 |
+| --- | --- | --- |
+| `services/rag_docs.py` | `post_to_document` | 제목 → 태그 → 본문 → 댓글 순서로 라벨을 붙여 한 텍스트로 합침. 작성자·작성일은 넣지 않음 |
+| 〃 | `chunk_text` | 글자 수 기준으로 `size`만큼 자르고 `size - overlap`씩 이동. 잘못된 인자는 ValueError |
+| 〃 | `build_chunks` | DB 게시글을 `{chunk_id, post_id, chunk_idx, title, text}` 목록으로 포장 |
+| `services/vector_store.py` | `cosine_similarity` | 질문 벡터 하나와 chunk 벡터 행렬의 유사도를 한 번에 계산. 길이가 0인 벡터는 0점 |
+| 〃 | `save_chunks` | 같은 글의 기존 chunk를 지우고 새로 저장. chunk 수와 벡터 수가 다르면 ValueError |
+| 〃 | `index_posts` | chunk 만들기 → 임베딩 → 저장을 한 번에 실행. chunk가 0개면 API를 부르지 않음 |
+
+- 미리 받은 부분: `ask_llm`, `GeminiEmbedder`, `to_blob` / `from_blob` / `load_chunks`, `chunks` 테이블, `build_index.py`
+- 테스트: 54개 전부 통과 (`test_rag_docs.py` 30개, `test_vector_store.py` 14개 포함). 임베딩은 가짜(`FakeEmbedder`)로 테스트했고, 실제 Gemini 색인은 아직 돌려 보지 않음
 
 ### 핵심 개념 정리
 
@@ -80,6 +90,16 @@
   - 그래서 짧은 질문 vs 긴 게시글처럼 길이 차이가 크면 점수가 전반적으로 낮게 나올 수 있음 → Day 3에서 "근거 부족" 기준 점수를 정할 때 실제 점수 분포를 보고 정해야 함
 - **질문과 문서는 반드시 같은 임베딩 모델로 변환**해야 함. 모델마다 벡터 공간이 달라 서로 비교할 수 없음 → 모델을 바꾸면 전체 재색인
 
+**코사인 유사도 공식의 의미**
+
+- 공식: `cos(A, B) = (A · B) / (‖A‖ × ‖B‖)` → "두 화살표(벡터)가 얼마나 같은 방향을 가리키고 있는가?"
+- 분자 = 내적(A · B): 같은 위치의 숫자끼리 곱해서 다 더한 값. 두 벡터가 같은 방향으로 클수록 값이 커짐
+- 분모 = 벡터의 길이(‖A‖): 피타고라스 정리(√(x² + y² + ...))로 구한 화살표의 길이. 숫자가 크다는 이유만으로 점수가 뻥튀기되는 걸 막으려고 길이로 나눠 크기 효과를 지움
+- 코드로 옮기면 (`cosine_similarity`)
+  - 분자: `matrix @ query` → 행렬 곱 한 번으로 모든 chunk와의 내적을 (n,) 배열로 구함
+  - 분모: `np.linalg.norm(matrix, axis=1) * np.linalg.norm(query)` → 행마다의 길이 × 질문 길이
+  - 분모가 0이면(영벡터) 나눌 수 없으니 0점으로 처리. `np.where`는 나눗셈을 먼저 전부 계산하므로 `np.errstate`로 경고를 막음
+
 **코사인 유사도 vs 내적**
 
 - 대부분의 임베딩 모델은 크기를 1로 정규화한 벡터를 반환하고, 이 경우 **코사인 유사도 = 내적**
@@ -147,36 +167,128 @@
 
 ### 데이터 흐름 따라가기
 
-<!-- 구현 후 실제 게시글 하나(예: 24번 "RAG에서 chunk size는 어떻게 정하나요?")로 채우기 -->
+**전체 구조**
 
-**입력**
+```mermaid
+flowchart TD
+    A["게시글 추출 및 청킹<br/>DB 글을 텍스트 조각으로 분할"] -->|텍스트 조각들| B
+    subgraph offline["오프라인 색인 (미리 준비, Day 2)"]
+        B["임베딩 벡터 변환<br/>chunk를 숫자 벡터로"] -->|행렬로 쌓기| C[("문서 벡터 행렬<br/>(n, dim)")]
+    end
+    Q["사용자 질문 입력"] -->|질문 텍스트| D
+    subgraph online["온라인 검색 (질문 시, Day 3)"]
+        D["질문 벡터 변환<br/>(dim,)"]
+    end
+    C --> E["코사인 유사도 계산<br/>내적 ÷ 벡터 길이 곱"]
+    D --> E
+    E -->|점수 순 정렬| F["상위 문서 추출"]
+```
+
+- 어텐션 연산은 **임베딩 모델 안에서만** 일어난다. 벡터 DB(여기서는 SQLite `chunks` 테이블)는 모델이 계산해 둔 숫자 배열을 저장만 하는 창고다.
+- 검색할 때도 질문 텍스트만 모델을 통과시키고, 저장된 벡터와는 코사인 유사도(곱셈·나눗셈)만 계산하므로 빠르다.
+
+**입력**: 24번 게시글 "한국어 게시글에 쓸 임베딩 모델은 뭘 고르나요?" (짧은 글), 19번 게시글 "malloc lab 회고: implicit list에서 segregated list까지" (긴 글)
 
 **단계별 변화**
 
-1. 
-2. 
+1. `repo.get_post(conn, 24)` → 게시글 dict (`title`, `body`, `tags`, `comments` 등)
+2. `post_to_document` → 라벨이 붙은 문서 텍스트 (286자, 작성자·작성일 없음)
+   ```
+   제목: 한국어 게시글에 쓸 임베딩 모델은 뭘 고르나요?
+   태그: RAG, embedding, 한국어
+   본문: OpenAI text-embedding-3-small을 쓰려고 하는데 ... 비용과 성능 기준이 궁금합니다.
+   댓글:
+   - 게시글 30~100개 수준이면 3-small 비용은 몇 원도 안 나와요. ...
+   - 로컬 모델은 설치와 메모리가 부담이라 ... API 쪽을 추천합니다.
+   ```
+3. `chunk_text(size=500, overlap=100)` → 500자 이하라 자르지 않음 → chunk 1개
+   - 비교: 19번 글은 996자 → `19-0`(500자), `19-1`(500자), `19-2`(196자) 3개. `19-0`의 마지막 100자와 `19-1`의 처음 100자가 같음 (overlap 확인)
+4. `build_chunks` → 메타데이터를 붙인 dict
+   ```python
+   {"chunk_id": "24-0", "post_id": 24, "chunk_idx": 0,
+    "title": "한국어 게시글에 쓸 임베딩 모델은 뭘 고르나요?", "text": "제목: 한국어 ..."}
+   ```
+5. `embedder.embed([text], task="document")` → shape `(1, dim)` float32 행렬
+   - 모델 안에서는 토큰화 → 어텐션 → 풀링(토큰 벡터들을 하나로 합침)을 거쳐 chunk 하나당 벡터 한 줄이 나옴
+6. `save_chunks` → `to_blob(vectors[0])`로 float32 배열을 bytes(dim × 4바이트)로 바꿔 `chunks` 테이블에 한 행으로 저장 (`model` 컬럼에 모델 이름도 함께)
 
-**출력**
+**출력**: `chunks` 테이블의 행 `(post_id=24, chunk_idx=0, title, text, embedding=BLOB, model="gemini-embedding-001")`. seed 전체로는 게시글 35개 → chunk 40개
 
 ### 해 본 것 (선택)
 
+- seed 문서 길이 분포를 재 보고 chunk 크기를 정함: 최소 226자 / 중간값 324자 / 최대 1044자 → 500자 / overlap 100이면 35개 글에서 chunk 40개, 나뉘는 글은 19·21·34번 3개
+- 19번 글로 overlap이 실제로 겹치는지 확인: `chunks[0]["text"][-100:] == chunks[1]["text"][:100]` → True
+
 ### 막힌 지점과 해결 과정
 
-**막힌 지점**
+**막힌 지점 1: `post_to_document`에서 순서가 섞이고 join이 실패함**
 
-- 
+- 처음 코드
+  ```python
+  lines = []
+  for key in post.keys():
+      if key == "title" or key == "body":
+          lines.append(post[key])
+      elif key == "tags":
+          for tag in post[key]:
+              lines.append(tag)
+      elif key == "comments":
+          lines.append([comment["body"] for comment in post[key]])
+  return "\n".join(lines)
+  ```
+- 문제 세 가지
+  1. 딕셔너리 전체 순회: 출력 순서가 dict 키 순서(`id, title, body, author, ...`)를 따라가서, 원하는 "제목 → 태그 → 본문 → 댓글" 순서를 보장할 수 없음
+  2. 리스트 중첩: 댓글을 `lines.append([...])`로 넣어 리스트 안에 리스트가 들어감 → `"\n".join()`은 요소가 전부 str이어야 해서 TypeError. 처음엔 `lines.join()`처럼 리스트에 join을 부르기도 했음 (join은 **문자열** 메서드)
+  3. 필드 구분 부재: 라벨 없이 값만 나열하고 태그를 한 줄에 하나씩 넣어서, 어디까지가 제목이고 어디부터 댓글인지 경계가 모호함
 
 **확인 과정**
 
-- 
+- 원하는 순서대로 키를 직접 꺼내고(`post.get("title")` → `tags` → `body` → `comments`), 값이 있을 때만 줄을 추가
+- 태그는 `", ".join(tags)`로 한 줄에 묶고, 댓글은 `"- 본문"` 형식으로 한 줄씩 추가
+- 고치는 중에 댓글 반복문 안에서 `comments.get("body")`(리스트)라고 써서 다시 에러가 남 → 반복 변수 `comment.get("body")`로 수정
 
 **정리**
+
+- 문서 구조는 반복문에 맡기지 말고 **명시적인 순서로 고정**한다
+- `join`에 넣는 리스트는 **전부 문자열**이어야 한다
+- `제목:`, `댓글:` 같은 라벨은 임베딩 모델이 주제를 파악하고, Day 3에서 LLM이 본문과 댓글 의견을 구분하는 데 도움이 된다
+
+**막힌 지점 2: `save_chunks` 테스트 7개 실패**
+
+- `sqlite3.OperationalError: 5 values for 6 columns` → INSERT 컬럼은 6개인데 `VALUES`의 `?`가 5개였음. `?`를 하나 추가해서 해결
+- `test_save_length_mismatch` 실패 → chunk 수와 벡터 수가 다를 때 ValueError를 내는 검사가 빠져 있었음. DELETE **전에** 검사하도록 맨 앞에 추가 (지운 뒤에 에러가 나면 기존 데이터만 날아감)
+
+**궁금했던 것: "chunks[i]와 vectors[i]가 한 쌍"의 의미**
+
+- 텍스트 1개에 숫자 1개가 아니라, **chunk 1개에 숫자 dim개(벡터 한 줄)** 가 짝이다
+- `chunks`는 길이 n인 리스트, `vectors`는 shape `(n, dim)`인 2차원 행렬
+  ```
+  chunks[0] = "제목: RAG란..."   ↔  vectors[0] = [0.12, -0.85, ..., 0.31]  (dim개)
+  chunks[1] = "본문: 벡터란..."  ↔  vectors[1] = [0.04,  0.22, ..., -0.19]
+  ```
+- 그래서 `len(chunks) == len(vectors)`(행 수)를 비교한다. 개수가 다르면 엉뚱한 텍스트에 엉뚱한 벡터가 붙어 저장된다
+- 차원 수는 모델마다 다르다 (예시로 든 768은 BERT 계열 크기). 실제 Gemini 벡터의 차원은 색인 후 `from_blob(blob).shape`로 확인할 것
+
+**궁금했던 것: 텍스트가 또 토큰으로 쪼개지나?**
+
+- 그렇다. 우리가 넘긴 chunk 텍스트는 모델 안에서 다시 처리된다
+  1. 토큰화: `"제목: RAG란 ..."` → `["제목", ":", "RAG", "란", ...]`
+  2. 어텐션 연산: 토큰들이 서로 문맥을 주고받으며 토큰마다 벡터를 계산
+  3. 풀링: 토큰 벡터들을 평균 내거나 대표값 하나로 압축해 **chunk 전체 의미를 담은 벡터 한 줄**만 돌려줌
+- chunk(글자 수 기준)는 우리가 정하는 검색 단위이고, 토큰은 모델이 정하는 처리 단위다. 임베딩 모델의 최대 입력 토큰을 넘지 않도록 chunk 크기를 정해야 하는 이유
+
+**궁금했던 것: 벡터를 DB에 어떻게 넣나? (`to_blob`)**
+
+- float 숫자들을 문자열로 바꾸지 않고, 메모리에 있는 이진 데이터(bytes) 그대로 SQLite BLOB 칸에 넣는다
+- 꺼낼 때는 `np.frombuffer`로 바로 float32 배열로 복원된다. 바이트 수 ÷ 4 = 차원 수
 
 ### 참고 기록
 
 | 출처 | 참고한 내용 | 확인 방법 |
 | --- | --- | --- |
-|  |  |  |
+| Gemini API 문서 (임베딩) | `task_type`(document/query) 구분, 모델 이름 | `services/embeddings.py`에서 사용 |
+| NumPy 문서 | `@` 행렬 곱, `np.linalg.norm(axis=1)`, `np.where`, `tobytes` / `frombuffer` | `test_vector_store.py` |
+| SQLite 문서 | `ON DELETE CASCADE`는 `PRAGMA foreign_keys = ON`일 때만 동작 | `test_deleting_post_cascades_chunks` |
 
 ### 코드 없이 답할 질문들
 
@@ -201,4 +313,10 @@
 ### README로 옮길 것
 
 - 배운 점:
+  - RAG 색인은 "문서화 → 청킹 → 임베딩 → 저장" 파이프라인이고, 각 단계를 함수 하나로 나눠 두니 단계별로 테스트할 수 있었다
+  - 검색 단위(chunk)와 메타데이터(post_id, title)를 분리해 두어야 출처 표시, 중복 정리, 부분 재색인이 가능하다
+  - 코사인 유사도는 벡터 크기를 지우고 방향만 비교한다. numpy 행렬 곱으로 모든 chunk를 한 번에 계산할 수 있다
 - 한계점 / 개선 아이디어:
+  - 글자 수 기준 고정 크기 청킹이라 문장 중간에서 잘린다 → 문장·줄바꿈 경계에 맞춰 자르기
+  - 질문마다 전체 벡터를 메모리로 불러와 계산한다. 글이 수만 개로 늘면 벡터 DB(FAISS, pgvector 등)의 근사 검색이 필요하다
+  - 글 작성·댓글 추가 시 자동 재색인은 아직 없다 (`index_posts(post_ids=[...])`로 수동 실행)
