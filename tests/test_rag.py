@@ -10,7 +10,14 @@ import numpy as np
 import pytest
 
 from services.llm import LLMError
-from services.rag import NO_EVIDENCE_ANSWER, SYSTEM_PROMPT, answer_question, build_prompt
+from services.rag import (
+    NO_EVIDENCE_ANSWER,
+    SYSTEM_PROMPT,
+    answer_question,
+    build_prompt,
+    cited_sources,
+    to_sources,
+)
 from services.vector_store import save_chunks
 from tests.fakes import FakeLLM, StubEmbedder
 
@@ -32,7 +39,7 @@ def indexed_conn(seeded_conn):
 
 def ask(conn, embedder=None, llm=None, k=3, min_score=0.5, question="스레드 문맥 교환 비용은?"):
     embedder = embedder or StubEmbedder([1, 0], model=MODEL)
-    llm = llm or FakeLLM("근거 기반 답변 (#1)")
+    llm = llm or FakeLLM("스레드는 메모리를 공유한다 (#1). malloc 회고도 참고 (#2).")
     return answer_question(conn, question, embedder, llm, k=k, min_score=min_score), embedder, llm
 
 
@@ -60,7 +67,7 @@ def test_build_prompt_contains_each_post_header_and_text():
 
 def test_answer_returns_llm_answer_and_sources(indexed_conn):
     result, _, llm = ask(indexed_conn)
-    assert result["answer"] == "근거 기반 답변 (#1)"
+    assert result["answer"] == "스레드는 메모리를 공유한다 (#1). malloc 회고도 참고 (#2)."
     assert result["sources"] == [
         {"id": 1, "title": "프로세스와 스레드"},
         {"id": 2, "title": "malloc lab 회고"},
@@ -117,3 +124,112 @@ def test_no_evidence_for_other_model_vectors(indexed_conn):
 def test_llm_error_propagates(indexed_conn):
     with pytest.raises(LLMError):
         ask(indexed_conn, llm=FakeLLM(error=LLMError("한도 초과")))
+
+
+# ---------- cited_sources (개선 1: 인용된 글만 출처로) ----------
+
+CITE_HITS = [
+    {"post_id": 19, "title": "malloc lab 회고", "text": "...", "score": 0.78},
+    {"post_id": 21, "title": "Pintos 회고", "text": "...", "score": 0.70},
+    {"post_id": 4, "title": "문맥 교환", "text": "...", "score": 0.69},
+]
+
+
+def test_cited_only_cited_post():
+    answer = "next-fit을 적용해 올렸습니다 (#19). 단편화가 심해졌습니다 (#19)."
+    assert cited_sources(answer, CITE_HITS) == [{"id": 19, "title": "malloc lab 회고"}]
+
+
+def test_cited_grouped_format():
+    answer = "두 회고 모두 트레이드오프를 다룹니다 (#21, #19)."
+    assert [s["id"] for s in cited_sources(answer, CITE_HITS)] == [19, 21]
+
+
+def test_cited_follows_hits_order_not_answer_order():
+    answer = "문맥 교환 비용 (#4). malloc 회고 (#19)."
+    assert [s["id"] for s in cited_sources(answer, CITE_HITS)] == [19, 4]
+
+
+def test_cited_ignores_number_not_in_hits():
+    answer = "관련 내용입니다 (#19). 다른 글도 있습니다 (#99)."
+    assert [s["id"] for s in cited_sources(answer, CITE_HITS)] == [19]
+
+
+def test_cited_none_when_llm_refuses():
+    assert cited_sources("게시판에서 관련 내용을 찾지 못했습니다", CITE_HITS) == []
+
+
+def test_cited_number_must_match_exactly():
+    # "#1"이 "#19"의 앞부분으로 잘못 매칭되면 안 됨
+    hits = [{"post_id": 1, "title": "글1", "text": "", "score": 0.9},
+            {"post_id": 19, "title": "글19", "text": "", "score": 0.8}]
+    assert [s["id"] for s in cited_sources("근거입니다 (#19).", hits)] == [19]
+
+
+def test_answer_sources_only_cited(indexed_conn):
+    result, _, _ = ask(indexed_conn, llm=FakeLLM("문맥 교환은 비쌉니다 (#1)."))
+    assert result["sources"] == [{"id": 1, "title": "프로세스와 스레드"}]  # #2도 근거로 넘겼지만 인용 안 됨
+
+
+def test_answer_refusal_has_no_sources(indexed_conn):
+    result, _, llm = ask(indexed_conn, llm=FakeLLM("게시판에서 관련 내용을 찾지 못했습니다."))
+    assert llm.calls == 1
+    assert result == {"answer": "게시판에서 관련 내용을 찾지 못했습니다.", "sources": []}
+
+
+# ---------- 개선 2: 같은 글의 chunk 여러 개 ----------
+
+DUP_HITS = [
+    {"post_id": 19, "chunk_idx": 0, "title": "malloc lab 회고", "text": "next-fit", "score": 0.78},
+    {"post_id": 19, "chunk_idx": 1, "title": "malloc lab 회고", "text": "segregated list", "score": 0.77},
+    {"post_id": 21, "chunk_idx": 1, "title": "Pintos 회고", "text": "donation", "score": 0.70},
+]
+
+
+def test_to_sources_dedups_same_post():
+    assert to_sources(DUP_HITS) == [
+        {"id": 19, "title": "malloc lab 회고"},
+        {"id": 21, "title": "Pintos 회고"},
+    ]
+
+
+def test_to_sources_keeps_first_seen_order():
+    hits = [DUP_HITS[2], DUP_HITS[0], DUP_HITS[1]]
+    assert [s["id"] for s in to_sources(hits)] == [21, 19]
+
+
+def test_cited_dedups_when_hits_have_same_post_twice():
+    assert cited_sources("next-fit으로 올렸다 (#19). segregated list로 더 올렸다 (#19).", DUP_HITS) == [
+        {"id": 19, "title": "malloc lab 회고"},
+    ]
+
+
+@pytest.fixture
+def long_post_conn(seeded_conn):
+    chunks = [
+        {"post_id": 1, "chunk_idx": 0, "title": "malloc lab 회고", "text": "처음엔 next-fit"},
+        {"post_id": 1, "chunk_idx": 1, "title": "malloc lab 회고", "text": "마지막엔 segregated list"},
+        {"post_id": 2, "chunk_idx": 0, "title": "Pintos 회고", "text": "priority donation"},
+    ]
+    vectors = np.array([[1, 0], [0.9, 0.436], [0.6, 0.8]], dtype=np.float32)
+    save_chunks(seeded_conn, chunks, vectors, MODEL)
+    seeded_conn.commit()
+    return seeded_conn
+
+
+def test_answer_passes_max_per_post_to_search(long_post_conn):
+    llm = FakeLLM("segregated list로 올렸다 (#1).")
+    result = answer_question(long_post_conn, "질문", StubEmbedder([1, 0], model=MODEL), llm,
+                             k=3, min_score=0.5, max_per_post=2)
+    assert "처음엔 next-fit" in llm.last_prompt
+    assert "마지막엔 segregated list" in llm.last_prompt  # 같은 글의 두 번째 chunk도 LLM에 넘어감
+    assert result["sources"] == [{"id": 1, "title": "malloc lab 회고"}]  # 출처는 한 번만
+
+
+def test_answer_max_per_post_one_keeps_old_behavior(long_post_conn):
+    llm = FakeLLM("답 (#1).")
+    answer_question(long_post_conn, "질문", StubEmbedder([1, 0], model=MODEL), llm,
+                    k=3, min_score=0.5, max_per_post=1)
+    assert "처음엔 next-fit" in llm.last_prompt
+    assert "마지막엔 segregated list" not in llm.last_prompt
+    assert "priority donation" in llm.last_prompt

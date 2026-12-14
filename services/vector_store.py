@@ -168,16 +168,25 @@ def search(
     query_vec: np.ndarray,
     model: str,
     k: int = 3,
+    max_per_post: int = 1,
 ) -> list[dict]:
-    """질문 벡터와 가장 비슷한 게시글 k개를 점수가 높은 순으로 돌려준다.
+    """질문 벡터와 가장 비슷한 chunk k개를 점수가 높은 순으로 돌려준다.
 
     출력   load_chunks의 chunk dict에 "score"(float)를 더한 것의 리스트
            [{"chunk_id", "post_id", "chunk_idx", "title", "text", "score"}, ...]
 
     규칙
         - model이 같은 chunk만 비교한다. (load_chunks가 이미 걸러 준다)
-        - 한 게시글이 여러 chunk로 나뉘었으면, 그 게시글에서 점수가 가장 높은 chunk 하나만 남긴다.
-          그래야 긴 글 하나가 top-k 자리를 여러 개 차지하지 않는다. (러닝로그 Day 2 "메타데이터" 2번)
+        - 한 게시글에서는 점수가 높은 chunk를 최대 max_per_post개까지만 남긴다.
+          그래야 긴 글 하나가 top-k 자리를 전부 차지하지 않는다. (러닝로그 Day 2 "메타데이터" 2번)
+        - max_per_post=1(기본값)이면 게시글당 최고 chunk 하나 → 개선 전과 똑같이 동작한다.
+        - k는 "게시글 수"가 아니라 "chunk 수"를 센다.
+          예) k=3, max_per_post=2 → [#19 chunk0, #19 chunk1, #21 chunk1]  (#19 chunk2는 3번째 자리를 못 받음)
+
+    왜 바꾸나 (개선 2, 러닝로그 Day 3 "해 본 것" 6번 한계)
+        "malloc lab 회고에서 throughput은 어떻게 올렸어?" → #19 chunk 0/1/2가 0.78/0.77/0.75로 전부 기준 통과.
+        그런데 게시글당 하나만 남기니 chunk 0(next-fit까지)만 LLM에 넘어가고,
+        뒤쪽 segregated list 내용은 답변에 못 들어갔다.
         - 그다음 점수 내림차순으로 정렬해서 앞에서 k개를 자른다.
         - 저장된 chunk가 없으면 빈 리스트를 돌려준다.
         - score는 numpy 타입이 아니라 파이썬 float로 넣는다. (나중에 JSON으로 내보내기 쉽게)
@@ -188,8 +197,10 @@ def search(
         3. np.argsort(scores)[::-1] 로 높은 점수부터 훑으면서,
            이미 본 post_id는 건너뛴다. (set 하나면 됨)
         4. 결과가 k개가 되면 멈춘다.
+        (개선 2) set은 "봤다/안 봤다"만 기억한다. "몇 개 넣었나"를 기억하려면 dict {post_id: 개수}.
+                 dict.get(post_id, 0)으로 아직 없는 글은 0개로 읽을 수 있다.
     """
-    # TODO: 구현
+    # TODO: 개선 2 — seen_posts(set)를 글별 개수 dict로 바꾸고 max_per_post까지 허용
     chunks, matrix = load_chunks(conn, model)
 
     if not chunks:
@@ -201,16 +212,16 @@ def search(
 
 
     results = []
-    seen_posts = set()
+    seen_posts_chunk = {}
 
     for idx in sorted_indices:
         chunk = chunks[idx]
         post_id = chunk["post_id"]
 
-        if post_id in seen_posts:
+        if post_id in seen_posts_chunk and seen_posts_chunk[post_id] >= max_per_post:
             continue
 
-        seen_posts.add(post_id)
+        seen_posts_chunk[post_id] = seen_posts_chunk.setdefault(post_id, 0) + 1
 
         # 원본 딕셔너리 보호를 위해 복사 후 float 변환된 score 추가
         item = dict(chunk)

@@ -212,3 +212,35 @@ def test_search_ignores_other_model(scored_conn):
     hits = search(scored_conn, QUERY, "fake-embedding", k=10)
     assert 5 not in [h["post_id"] for h in hits]
     assert search(scored_conn, QUERY, "unknown-model", k=3) == []
+
+
+# ---------- 개선 2: 게시글당 chunk 여러 개 (max_per_post) ----------
+# scored_conn 점수: 글1 chunk0 1.0, 글1 chunk1 0.8, 글2 0.6, 글3 0.0, 글4 -1.0
+
+def test_search_max_per_post_allows_two_chunks_of_same_post(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=5, max_per_post=2)
+    assert [(h["post_id"], h["chunk_idx"]) for h in hits] == [(1, 0), (1, 1), (2, 0), (3, 0), (4, 0)]
+
+
+def test_search_k_counts_chunks_not_posts(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=2, max_per_post=2)
+    assert [(h["post_id"], h["chunk_idx"]) for h in hits] == [(1, 0), (1, 1)]  # 2자리 모두 글1
+
+
+def test_search_max_per_post_still_sorted_by_score(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=3, max_per_post=2)
+    np.testing.assert_allclose([h["score"] for h in hits], [1.0, 0.8, 0.6], atol=1e-6)
+
+
+def test_search_max_per_post_limits_count(seeded_conn):
+    chunks = [_chunk(1, i, "긴 글") for i in range(3)] + [_chunk(2, 0, "짧은 글")]
+    vectors = np.array([[1, 0], [0.9, 0.1], [0.8, 0.2], [0.5, 0.5]], dtype=np.float32)
+    save_chunks(seeded_conn, chunks, vectors, "fake-embedding")
+    hits = search(seeded_conn, QUERY, "fake-embedding", k=4, max_per_post=2)
+    assert [h["post_id"] for h in hits] == [1, 1, 2]  # 글1 chunk2는 3번째라 탈락
+    assert [h["chunk_idx"] for h in hits[:2]] == [0, 1]
+
+
+def test_search_max_per_post_larger_than_chunks(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=10, max_per_post=5)
+    assert len(hits) == 5  # chunk가 5개뿐
