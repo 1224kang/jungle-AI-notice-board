@@ -24,7 +24,7 @@ def test_seed_has_30_or_more_posts(client):
 def test_list_is_newest_first_and_paged(client):
     page1 = client.get("/api/posts").get_json()["posts"]
     page2 = client.get("/api/posts?page=2").get_json()["posts"]
-    dates = [p["created_at"] for p in page1 + page2]
+    dates = [p["created_at"] for p in page1 + page2 if "공지" not in p["tags"]]  # 공지는 고정이라 제외
     assert dates == sorted(dates, reverse=True)
     assert len(page1) == 10 and page1[0]["id"] != page2[0]["id"]
 
@@ -55,7 +55,9 @@ def test_create_post_cleans_tags(client):
     post = res.get_json()
     assert post["title"] == "새 질문"
     assert post["tags"] == ["pintos", "thread"]  # 소문자화·# 제거·중복 제거
-    assert client.get("/api/posts").get_json()["posts"][0]["id"] == post["id"]
+    # 공지는 맨 위 고정이라, 공지를 뺀 첫 글이 방금 쓴 글이어야 한다
+    posts = [p for p in client.get("/api/posts").get_json()["posts"] if "공지" not in p["tags"]]
+    assert posts[0]["id"] == post["id"]
 
 
 @pytest.mark.parametrize("payload", [
@@ -99,3 +101,122 @@ def test_pages_render_and_escape_html(client):
     html = client.get(f"/posts/{pid}").get_data(as_text=True)
     assert "<script>alert(1)</script>" not in html  # Jinja 자동 이스케이프
     assert "&lt;script&gt;" in html
+
+
+# ---------- Day 4: 비슷한 글 ----------
+
+def test_similar_posts_returns_duplicates(tmp_path, fake_llm):
+    client = create_app(database=str(tmp_path / "sim.db")).test_client()
+    res = client.post("/api/posts/similar", json={"title": "alarm priority 테스트 실패", "body": "alarm 순서"})
+    assert res.status_code == 200
+    data = res.get_json()
+    ids = [r["id"] for r in data["results"]]
+    assert {3, 17, 29} <= set(ids)
+    assert len(ids) == len(set(ids))  # 글 단위로 한 번씩
+    assert all(r["score"] >= data["min_score"] for r in data["results"])
+    assert {"title", "tags", "comment_count"} <= data["results"][0].keys()
+    # 재작성(generate) 없이 임베딩만 쓴다
+    assert fake_llm.generate_calls == [] and fake_llm.rewrite_calls == []
+
+
+def test_similar_posts_needs_title(client):
+    assert client.post("/api/posts/similar", json={"title": "  ", "body": "x"}).status_code == 400
+    assert client.post("/api/posts/similar", json={"title": "제목", "body": 3}).status_code == 400
+
+
+def test_similar_posts_llm_error(tmp_path, monkeypatch):
+    import rag
+    from llm import LLMError
+
+    def boom(*a, **kw):
+        raise LLMError("rate_limit", "요청이 너무 많아.")
+    monkeypatch.setattr(rag.llm, "embed", boom)
+    client = create_app(database=str(tmp_path / "e.db")).test_client()
+    res = client.post("/api/posts/similar", json={"title": "fork printf"})
+    assert res.status_code == 429 and res.get_json()["error"] == "요청이 너무 많아."
+
+
+def test_write_page_has_similar_box(client):
+    html = client.get("/write").get_data(as_text=True)
+    assert 'id="w-similar"' in html
+
+
+# ---------- 공지 ----------
+
+def test_notice_pinned_on_top_of_list(client):
+    # 새 글을 올려도 공지(#32)가 1페이지 맨 위에 남는다
+    client.post("/api/posts", json={"title": "새 질문", "body": "본문", "author": "tester", "tags": "c"})
+    posts = client.get("/api/posts").get_json()["posts"]
+    assert "공지" in posts[0]["tags"]
+    assert posts[1]["title"] == "새 질문"  # 공지 다음은 최신순
+    page2 = client.get("/api/posts?page=2").get_json()["posts"]
+    assert all("공지" not in p["tags"] for p in page2)
+
+
+def test_similar_excludes_notice(tmp_path, fake_llm):
+    client = create_app(database=str(tmp_path / "n.db")).test_client()
+    # 가짜 임베딩에서 공지와 겹치는 키워드(proxy, malloc)를 넣어도 공지는 안 나온다
+    res = client.post("/api/posts/similar", json={"title": "proxy malloc 질문"}).get_json()
+    assert res["results"] and all("공지" not in r["tags"] for r in res["results"])
+
+
+# ---------- AI 요약 (상세 화면 버튼) ----------
+
+def test_post_summary_uses_cache(tmp_path, fake_llm):
+    client = create_app(database=str(tmp_path / "sum.db")).test_client()
+    fake_llm.answer = "질문: q\n답변: a\n남은 문제: 없음"
+    first = client.post("/api/posts/9/summary").get_json()
+    assert first["summary"] == fake_llm.answer and first["cached"] is False and first["comment_count"] == 1
+    second = client.post("/api/posts/9/summary").get_json()
+    assert second["cached"] is True and len(fake_llm.generate_calls) == 1  # 글이 그대로면 다시 안 부른다
+
+    client.post("/api/posts/9/comments", json={"author": "a", "body": "추가 답변"})
+    third = client.post("/api/posts/9/summary").get_json()
+    assert third["cached"] is False and third["comment_count"] == 2  # 댓글이 달리면 새로 요약
+
+
+def test_post_summary_errors(tmp_path, monkeypatch):
+    from llm import LLMError
+    import summary
+    client = create_app(database=str(tmp_path / "sum.db")).test_client()
+    assert client.post("/api/posts/9999/summary").status_code == 404
+
+    def boom(*a, **kw):
+        raise LLMError("rate_limit", "한도 초과")
+    monkeypatch.setattr(summary.llm, "generate", boom)
+    res = client.post("/api/posts/9/summary")
+    assert res.status_code == 429 and res.get_json()["error"] == "한도 초과"
+
+
+# ---------- 게시판 라디오 ----------
+
+def test_radio_channels(tmp_path, fake_llm):
+    import db
+    import radio
+    app = create_app(database=str(tmp_path / "radio.db"))
+    client = app.test_client()
+    with app.app_context():
+        chans = radio.channels(db.get_db())
+        assert [c["freq"] for c in chans] == ["88.1", "91.5", "95.7"]
+        waiting, recent, brief = (c["items"] for c in chans)
+        assert waiting and all(db.get_post(it["id"])["comment_count"] == 0 for it in waiting)
+        assert all("공지" not in db.get_post(it["id"])["tags"] for it in waiting)
+        assert recent and brief == []  # 요약을 아무도 안 만들었으면 브리핑은 비어 있다(LLM 안 부름)
+        assert fake_llm.generate_calls == []
+
+    # 요약을 만들면 브리핑에 "답변:" 줄이 나온다
+    fake_llm.answer = "질문: q\n답변: 버퍼를 비워\n남은 문제: 없음"
+    client.post("/api/posts/9/summary")
+    with app.app_context():
+        brief = radio.channels(db.get_db())[2]["items"]
+        assert brief[0]["id"] == 9 and brief[0]["text"] == "버퍼를 비워"
+
+    # 댓글이 달리면 요약이 낡았으니 빠지고, 새 답변 채널 맨 앞에 온다
+    client.post("/api/posts/9/comments", json={"author": "a", "body": "새 댓글"})
+    with app.app_context():
+        chans = radio.channels(db.get_db())
+        assert chans[2]["items"] == []
+        assert chans[1]["items"][0]["id"] == 9 and chans[1]["items"][0]["text"] == "a: 새 댓글"
+
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="radio-data"' in html and "radio.js" in html

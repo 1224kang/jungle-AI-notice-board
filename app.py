@@ -13,9 +13,13 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, render_template, request
 
+import agent
 import db
+import mcp_server
+import radio
 import rag
 import seed
+import summary
 from llm import LLMError
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -36,6 +40,10 @@ def create_app(database=None):
     # DB 파일이 없으면 처음 한 번 스키마 + seed 데이터를 넣는다.
     if not Path(app.config["DATABASE"]).exists():
         seed.seed(app.config["DATABASE"])
+
+    # Agent가 부르는 MCP 서버(같은 프로세스 안)도 이 앱과 같은 DB 파일을 보게 한다.
+    # 안 맞추면 테스트처럼 다른 DB로 띄웠을 때 Agent의 tool만 진짜 forum.db를 읽는다.
+    mcp_server.DATABASE = app.config["DATABASE"]
 
     register_filters(app)
     register_pages(app)
@@ -126,6 +134,7 @@ def register_pages(app):
             q=q or "",
             status=status,
             stats=db.board_stats(),
+            radio=radio.channels(db.get_db()),
         )
 
     @app.get("/posts/<int:post_id>")
@@ -133,7 +142,8 @@ def register_pages(app):
         post = db.get_post(post_id)
         if post is None:
             abort(404)
-        return render_template("detail.html", post=post, stats=db.board_stats(), limits=LIMITS)
+        return render_template("detail.html", post=post, stats=db.board_stats(), limits=LIMITS,
+                               radio=radio.channels(db.get_db()))
 
     @app.get("/write")
     def post_write():
@@ -141,7 +151,7 @@ def register_pages(app):
 
     @app.get("/assistant")
     def assistant():
-        return render_template("assistant.html", limits=LIMITS, k=rag.DEFAULT_K, min_score=rag.MIN_SCORE)
+        return render_template("assistant.html", limits=LIMITS, max_steps=agent.MAX_STEPS)
 
     @app.errorhandler(404)
     def not_found(_e):
@@ -195,6 +205,61 @@ def register_api(app):
             return error(str(e))
         return jsonify(db.create_comment(post_id, author, body)), 201
 
+    @app.post("/api/posts/<int:post_id>/summary")
+    def api_post_summary(post_id):
+        """상세 화면 "AI 요약" 버튼. 응답: {"post_id", "summary": "질문: …\n답변: …\n남은 문제: …",
+        "cached": bool, "comment_count"}
+
+        Agent·MCP를 거치지 않고 summary 모듈을 바로 부른다. 이 버튼은 할 일이 "이 글 요약" 하나로 정해져 있어서
+        LLM이 tool을 고를 일이 없다. Agent를 거치면 분류·루프에 Gemini 호출만 2~3번 더 든다.
+        MCP summarize_thread와 같은 함수·같은 캐시(summary_cache)를 쓰므로, 어느 쪽에서 먼저 요약했든 결과를 같이 쓴다.
+        """
+        post = db.get_post(post_id)
+        if post is None:
+            return error("글을 찾을 수 없어.", 404)
+        try:
+            result = summary.summarize_post(db.get_db(), post)
+        except LLMError as e:
+            status = 429 if e.kind == "rate_limit" else 503
+            return error(e.message, status)
+        return jsonify({"post_id": post_id, "comment_count": post["comment_count"], **result})
+
+    @app.post("/api/posts/similar")
+    def api_similar_posts():
+        """글쓰기 화면용 비슷한 글 찾기. 요청: {"title": "...", "body": "..."(선택)}
+
+        응답: {"min_score": 0.65, "results": [{"id", "title", "score", "tags", "comment_count"}, ...]}
+        제목만 있어도 찾는다(제목 칸을 떠날 때 바로 부르니까). 본문이 있으면 같이 넣어 더 정확해진다.
+        """
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return error("JSON 본문이 필요해.")
+        try:
+            title = clean_text(data, "title", LIMITS["title"], "제목")
+        except ValidationError as e:
+            return error(str(e))
+        body = data.get("body") or ""
+        if not isinstance(body, str):
+            return error("본문 형식이 잘못됐어.")
+        body = body.strip()[: LIMITS["body"]]  # 검색용이라 길면 잘라서 쓴다(등록 검증은 /api/posts가 한다)
+
+        try:
+            found = rag.similar_posts(db.get_db(), f"{title}\n{body}".strip())
+        except NotImplementedError as e:
+            return error(f"아직 구현 전인 부분이 있어: {e}", 501)
+        except LLMError as e:
+            status = 429 if e.kind == "rate_limit" else 503
+            return error(e.message, status)
+
+        results = []
+        for n in found:
+            post = db.get_post(n["post_id"])
+            if post is None:  # 색인과 글 사이에 지워진 경우
+                continue
+            results.append({"id": post["id"], "title": post["title"], "score": round(n["score"], 3),
+                            "tags": post["tags"], "comment_count": post["comment_count"]})
+        return jsonify({"min_score": rag.SIMILAR_MIN_SCORE, "results": results})
+
     @app.post("/api/rag/ask")
     def api_rag_ask():
         """요청: {"question": "...", "k": 4(선택)}  →  응답: rag.ask()의 딕셔너리 그대로."""
@@ -219,6 +284,39 @@ def register_api(app):
             # 한도 초과는 429 그대로, 나머지(키 없음·타임아웃·API 오류)는 "외부 서비스 문제"라 503.
             status = 429 if e.kind == "rate_limit" else 503
             return error(e.message, status)
+
+    @app.post("/api/agent/run")
+    def api_agent_run():
+        """통합 AI 도우미 Agent 실행. 입구가 두 개다.
+
+        AI 도우미 화면: {"message": "realloc 관련 글 있어?"}                  → 요청 유형을 분류해서 처리
+        글쓰기 AI로 점검: {"mode": "check", "title": ..., "body": ..., "tags": ...} → check 유형으로 고정
+        응답: agent.run_agent()의 딕셔너리(유형, 답, 출처, 사용 tool 목록, 단계 기록, 점검 결과)
+        """
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return error("JSON 본문이 필요해.")
+        try:
+            if data.get("mode") == "check":
+                # 등록(/api/posts)과 같은 검증을 쓴다. 점검한 글을 그대로 등록할 수 있어야 하니까.
+                title = clean_text(data, "title", LIMITS["title"], "제목")
+                body = clean_text(data, "body", LIMITS["body"], "본문")
+                tags = clean_tags(data.get("tags"))
+                return jsonify(agent.run_agent(db.get_db(), agent.check_message(title, body, tags),
+                                               source="write", intent="check"))
+            message = clean_text(data, "message", LIMITS["question"], "요청")
+            return jsonify(agent.run_agent(db.get_db(), message, source="assistant"))
+        except (ValidationError, agent.AgentError) as e:
+            return error(str(e))
+        except LLMError as e:
+            status = 429 if e.kind == "rate_limit" else 503
+            return error(e.message, status)
+
+    @app.get("/api/agent/runs")
+    def api_agent_runs():
+        """최근 Agent 실행 로그. ?limit=20 (1~100)"""
+        limit = min(max(request.args.get("limit", 20, type=int), 1), 100)
+        return jsonify({"runs": agent.recent_runs(db.get_db(), limit)})
 
 
 if __name__ == "__main__":

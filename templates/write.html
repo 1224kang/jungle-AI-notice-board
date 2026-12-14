@@ -8,20 +8,26 @@
   <div class="split">
     <form class="card form" id="wform">
       <div><label for="w-author">닉네임</label><input type="text" id="w-author" name="author" maxlength="{{ limits.author }}" required placeholder="로그인 없이 닉네임만 적어줘"></div>
-      <div><label for="w-title">제목</label><input type="text" id="w-title" name="title" maxlength="{{ limits.title }}" required placeholder="예: PintOS alarm-priority만 FAIL이 나요"></div>
+      <div><label for="w-title">제목</label><input type="text" id="w-title" name="title" maxlength="{{ limits.title }}" required placeholder="예: PintOS alarm-priority만 FAIL이 나요">
+        {# 제목·본문 칸을 떠나면 write.js가 /api/posts/similar로 찾아서 채운다. 중복 판단은 Day 5 "AI로 점검" 몫 #}
+        <section class="similar" id="w-similar" aria-live="polite" hidden></section>
+      </div>
       <div><label for="w-body">본문</label><textarea id="w-body" name="body" rows="11" maxlength="{{ limits.body }}" required placeholder="무엇을 시도했고, 어떤 결과가 나왔는지 적어줘"></textarea></div>
       <div><label for="w-tags">태그 (쉼표로 구분)</label><input type="text" id="w-tags" name="tags" placeholder="pintos, thread"><p class="hint">태그는 {{ max_tags }}개까지.</p></div>
       <div class="act">
-        {# Day 5 통합 시연: 유사글 검색 → 중복 판단 → 제목·태그 제안 #}
-        <button class="btn main" type="button" disabled title="다음 단계에서 연결돼">AI로 점검</button>
+        {# Day 5 통합 시연: POST /api/agent/run (mode=check) → 오른쪽 콘솔에 tool 호출 단계와 점검 결과 #}
+        <button class="btn main" type="button" id="w-check">AI로 점검</button>
         <p class="formmsg" id="w-msg" role="alert"></p>
         <button class="btn ghost" type="submit" id="w-submit">등록</button>
       </div>
     </form>
 
-    <aside class="console" aria-label="AI 점검 콘솔 (준비 중)">
-      <div class="c-h">AGENT · MCP CONSOLE <em>준비 중</em></div>
-      <p class="idle">올리기 전에 <b>AI로 점검</b>을 누르면 비슷한 글을 찾고, 중복인지 판단하고, 더 나은 제목과 태그를 제안해 줄 거야.<br><br>지금은 게시판 기본 기능만 열려 있어서 바로 <b>등록</b>하면 돼.</p>
+    <aside class="console" aria-label="AI 점검 콘솔">
+      <div class="c-h">AGENT · MCP CONSOLE <em id="c-state">대기 중</em></div>
+      <div id="c-log" aria-live="polite">
+        <p class="idle">제목과 본문을 쓰고 <b>AI로 점검</b>을 누르면 비슷한 글을 찾아 중복인지 보고, 더 나은 제목과 태그를 제안해. 어떤 tool을 불렀는지 여기에 순서대로 찍혀.</p>
+      </div>
+      <div id="c-result"></div>
     </aside>
   </div>
 </main>
