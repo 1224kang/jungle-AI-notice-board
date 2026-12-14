@@ -5,7 +5,7 @@ from app.schemas.comments import CommentRes
 
 class PostsBase(BaseModel):
     title: str=Field(min_length=1, max_length=100)
-    body: str=Field(min_length=1, max_length=255)
+    body: str=Field(min_length=1)
     author: str=Field(min_length=1, max_length=20)
     tags: list[str]
 

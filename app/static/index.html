@@ -72,7 +72,7 @@
     <form class="panel-body form" id="compose-form">
       <label>제목 <input name="title" required maxlength="100" autofocus></label>
       <label>작성자 <input name="author" required maxlength="20" autocomplete="nickname"></label>
-      <label>내용 <textarea name="body" required maxlength="255" rows="5"></textarea></label>
+      <label>내용 <textarea name="body" required rows="5"></textarea></label>
       <label>태그 <input name="tags" placeholder="예: 공지, 스터디" aria-describedby="tag-hint"></label>
       <p class="field-hint" id="tag-hint">쉼표로 태그를 구분해요. 새 태그도 입력할 수 있어요.</p>
       <p class="form-message" id="compose-message" role="alert" hidden></p>
@@ -104,7 +104,7 @@
           <ul class="comment-list" id="comment-list"></ul>
           <form class="form comment-form" id="comment-form">
             <label>작성자 <input name="author" required maxlength="20" autocomplete="nickname"></label>
-            <label>댓글 <textarea name="body" required maxlength="255" rows="3"></textarea></label>
+            <label>댓글 <textarea name="body" required rows="3"></textarea></label>
             <p class="form-message" id="comment-message" role="alert" hidden></p>
             <div class="form-actions">
               <button class="button button-primary" type="submit">댓글 등록</button>

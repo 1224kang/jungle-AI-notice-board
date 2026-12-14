@@ -3,7 +3,7 @@ from datetime import datetime
 
 class CommentsBase(BaseModel):
     author: str=Field(min_length=1, max_length=20)
-    body: str=Field(min_length=1, max_length=255)
+    body: str=Field(min_length=1)
 
 class CommentsCreate(CommentsBase):
     pass

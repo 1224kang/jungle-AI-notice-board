@@ -8,6 +8,6 @@ rag = APIRouter(prefix="/api/rag")
 
 @rag.post("/ask", tags=["rag"], response_model=RagRes)
 def ask_rag(req: RagQuestion, service: RagService = Depends(rag_service)):
-    return service.ask_req(req)
+    return service.ask_rag(req)
 
 
