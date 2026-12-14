@@ -9,7 +9,7 @@ RAG(Retrieval-Augmented Generation, 검색 증강 생성)
 전체 흐름 (괄호는 이 파일의 함수)
 
   [색인 단계] 글이 바뀔 때만 다시 한다
-    게시글 ─(build_document)→ 문서 문자열 ─(split_chunks)→ chunk 여러 개
+    게시글 ─(chunk_post: 구조 기반 청킹)→ chunk 여러 개 [본문 조각 1 + 댓글 조각들]
           ─(llm.embed, RETRIEVAL_DOCUMENT)→ 벡터 ─→ rag_chunks 테이블에 저장   (sync_index)
 
   [질문 단계] 질문마다
@@ -31,6 +31,7 @@ RAG(Retrieval-Augmented Generation, 검색 증강 생성)
 """
 import hashlib
 import json
+import statistics
 import sys
 from pathlib import Path
 import numpy as np
@@ -38,15 +39,38 @@ import llm
 
 # ---------- 설정값 ----------
 
-# chunk 하나의 최대 글자 수.
-# seed 글은 제목+본문+댓글을 합쳐도 100~330자라 대부분 chunk 1개가 된다.
-# 긴 글(새로 쓴 글, 댓글이 많이 달린 글)이 실제로 나뉘는 걸 볼 수 있게 작게 잡았다.
-# 너무 크면: 한 chunk에 여러 주제가 섞여 벡터가 흐려지고, 프롬프트도 길어진다.
-# 너무 작으면: 문맥이 잘려서 chunk만 봐서는 무슨 얘기인지 모르게 된다.
-CHUNK_SIZE = 300
+# ----- 청킹: 구조 기반 + 긴 것만 글자 수로 (2026-12-14 Yeon 결정) -----
+#
+# 예전: 문서 전체(제목+태그+본문+댓글)를 300자씩 잘랐다(overlap 60).
+#   문제 1) 본문이 길면 중간에서 끊겼다. 질문 하나가 두 조각으로 갈라져 각각의 벡터가 흐려졌다.
+#   문제 2) 질문(본문)과 답(댓글)이 한 벡터에 섞였다. 그래서 "새로 쓰는 질문과 기존 질문이 비슷한가"(비슷한 글)를
+#          잴 때도 댓글 내용이 끼어들어 점수가 흐려졌다.
+# 지금: 글의 구조대로 자른다.
+#   조각 1개: 제목 + 태그 + 본문            (kind="post")     ← 질문 전체는 절대 안 끊는다
+#   댓글마다: 제목 + 댓글 1개               (kind="comment")  ← 답 하나 = 조각 하나
+#   짧은 댓글(SHORT_COMMENT_CHARS 미만)은 따로 조각을 만들지 않고 앞 댓글 조각에 붙인다(chunk_comments 참고).
+#   어떤 조각이든 MAX_CHUNK_CHARS를 넘을 때만 예전 방식(split_chunks)으로 다시 자른다.
+# 이렇게 나누면 쓰임에 맞게 골라 쓸 수 있다.
+#   질문 답변(ask, search_posts): 본문 + 댓글 조각 전부. 답은 주로 댓글에 있으니까.
+#   비슷한 글·태그 추천(nearest_posts): 본문 조각만. 새 글은 "질문"이라 기존 글의 질문 부분과 비교해야 맞다.
 
-# 이웃 chunk끼리 겹치게 할 글자 수.
-# 경계에서 문장이 잘려도 그 문장이 다음 chunk 앞부분에 한 번 더 들어가서 검색에 걸린다.
+# 조각 하나의 최대 글자 수. 이걸 넘는 조각만 split_chunks로 다시 자른다.
+# Gemini 임베딩 입력 한도는 2048토큰(한국어로 수천 자)이라 한도 때문은 아니다.
+# 너무 긴 텍스트는 벡터가 여러 내용의 "평균"이 되어 흐려지니까, 게시글 한 편으로 보기 어려운 길이에서 끊는다.
+# seed 글은 전부 이 안에 들어간다(본문 최대 수백 자).
+MAX_CHUNK_CHARS = 2000
+
+# 긴 조각을 다시 자를 때 이웃 조각끼리 겹치게 할 글자 수(조각 크기의 10%).
+# 경계에서 문장이 잘려도 그 문장이 다음 조각 앞부분에 한 번 더 들어가서 검색에 걸린다.
+LONG_CHUNK_OVERLAP = 200
+
+# 이보다 짧은 댓글은 혼자 조각이 되지 않는다(공백 빼고 글자 수).
+# "감사합니다", "저도 궁금해요" 같은 댓글은 뜻이 거의 없어서, 따로 임베딩하면 아무 질문에나 애매한 점수로 걸린다.
+# (일반적인 문장이 모든 글과 0.6대로 붙는 현상은 이웃 조건 lift 설명 참고)
+SHORT_COMMENT_CHARS = 20
+
+# split_chunks의 기본값. 지금은 긴 조각을 자를 때 위 두 값을 넘겨서 쓰고, 기본값은 테스트·직접 실험용이다.
+CHUNK_SIZE = 300
 CHUNK_OVERLAP = 60
 
 # 기본 top-k. 질문마다 가장 가까운 chunk 몇 개를 LLM에게 넘길지.
@@ -101,6 +125,7 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     post_id     INTEGER NOT NULL,
     chunk_index INTEGER NOT NULL,   -- 글 안에서 몇 번째 chunk인지(0부터)
+    kind        TEXT    NOT NULL,   -- post(제목+태그+본문) / comment(제목+댓글). 쓰임별로 골라 쓰려고
     doc_hash    TEXT    NOT NULL,   -- 색인할 때의 문서 지문. 글이 바뀌었는지 비교하는 데 쓴다
     title       TEXT    NOT NULL,   -- 출처 표시용. 매번 posts를 다시 조회하지 않으려고 같이 저장
     text        TEXT    NOT NULL,   -- chunk 원문. 프롬프트에 그대로 들어간다
@@ -182,21 +207,88 @@ def split_chunks(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
     return chunks
 
 
-def chunk_post(post):
-    """게시글 하나 → chunk 문자열 리스트.
+def _comment_line(c):
+    return f"- {c['author']}: {c['body']}"
 
-    두 번째 조각부터는 앞에 제목 줄을 다시 붙인다.
-    조각만 떼어 놓으면 "이 댓글이 무슨 글에 달린 건지"가 사라져서 검색·답변 둘 다 나빠지기 때문이다.
-    (첫 조각은 원래 "제목:"으로 시작하므로 그대로 둔다.)
+
+def _is_short(comment):
+    return len("".join(comment["body"].split())) < SHORT_COMMENT_CHARS
+
+
+def group_comments(comments):
+    """댓글 리스트 → 조각으로 묶을 그룹 리스트. 그룹 하나 = 댓글 조각 하나.
+
+    규칙
+      - 보통 댓글은 자기 그룹을 새로 연다.
+      - 짧은 댓글은 바로 앞 그룹에 붙는다. "감사합니다"는 앞 답변에 대한 반응이라 앞과 같이 있는 게 자연스럽다.
+      - 맨 앞 댓글들이 짧아서 붙을 앞 그룹이 없으면, 모아 뒀다가 다음 보통 댓글 그룹 앞에 붙인다.
+      - 댓글이 전부 짧으면 한 그룹으로 모은다. 다만 합쳐도 SHORT_COMMENT_CHARS 미만이면 그룹을 만들지 않는다.
+        ("감사합니다" 하나짜리 조각은 위에서 말한 대로 검색 잡음만 된다. 내용은 doc_hash·요약에는 그대로 들어간다.)
+
+    예) [긴 A, 짧은 b, 긴 C]  → [[A, b], [C]]
+        [짧은 a, 긴 B, 짧은 c] → [[a, B, c]]
+        [짧은 a, 짧은 b]       → 합친 길이가 20자 이상이면 [[a, b]], 아니면 []
     """
-    pieces = split_chunks(build_document(post))
-    header = f"제목: {post['title']}\n"
-    return [p if i == 0 else header + "(이어서) " + p for i, p in enumerate(pieces)]
+    groups = []
+    pending = []  # 앞 그룹이 없어서 기다리는 짧은 댓글들
+    for c in comments:
+        if _is_short(c):
+            if groups:
+                groups[-1].append(c)
+            else:
+                pending.append(c)
+        else:
+            groups.append(pending + [c])
+            pending = []
+    if pending:  # 댓글이 전부 짧았다
+        total = sum(len("".join(c["body"].split())) for c in pending)
+        if total >= SHORT_COMMENT_CHARS:
+            groups.append(pending)
+    return groups
+
+
+def chunk_post(post):
+    """게시글 하나 → [{"kind": "post"|"comment", "text": 조각 문자열}, ...]. 첫 조각은 항상 본문 조각.
+
+    조각마다 맨 앞에 "제목:" 줄을 넣는다. 댓글 조각만 떼어 놓으면 무슨 글에 달린 답인지가 사라져서
+    검색(벡터)도 답변(프롬프트)도 나빠지기 때문이다.
+    MAX_CHUNK_CHARS를 넘는 조각만 split_chunks로 다시 자르고, 두 번째 조각부터 "제목: …\n(이어서)"를 붙인다.
+
+    예) 댓글 2개(둘 다 20자 이상)인 글
+      {"kind": "post",    "text": "제목: T\n태그: a, b\n본문: B"}
+      {"kind": "comment", "text": "제목: T\n댓글:\n- 코치K: …"}
+      {"kind": "comment", "text": "제목: T\n댓글:\n- 노을: …"}
+    """
+    header = f"제목: {post['title']}"
+    lines = [header]
+    if post.get("tags"):
+        lines.append("태그: " + ", ".join(post["tags"]))
+    lines.append(f"본문: {post['body']}")
+    units = [("post", "\n".join(lines))]
+    for group in group_comments(post.get("comments") or []):
+        units.append(("comment", "\n".join([header, "댓글:"] + [_comment_line(c) for c in group])))
+
+    chunks = []
+    for kind, text in units:
+        pieces = split_chunks(text, size=MAX_CHUNK_CHARS, overlap=LONG_CHUNK_OVERLAP)
+        for i, piece in enumerate(pieces):
+            chunks.append({"kind": kind, "text": piece if i == 0 else f"{header}\n(이어서) {piece}"})
+    return chunks
 
 
 # ---------- 3. 색인(임베딩 저장) ----------
 
 def ensure_table(conn):
+    """rag_chunks 테이블을 만든다. 예전 청킹(300자, kind 컬럼 없음)으로 만든 테이블이면 지우고 새로 만든다.
+
+    색인은 게시판에서 언제든 다시 만들 수 있는 파생 데이터라 지워도 잃는 게 없다.
+    테이블이 비면 다음 sync_index가 모든 글을 "새 글"로 보고 새 방식으로 다시 임베딩한다(한 번만).
+    doc_hash로는 이 변화를 못 알아챈다: 글 내용이 그대로라 지문이 같기 때문이다. 그래서 컬럼 유무로 판단한다.
+    """
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(rag_chunks)")}
+    if columns and "kind" not in columns:
+        with conn:
+            conn.execute("DROP TABLE rag_chunks")
     conn.executescript(TABLE_SQL)
 
 
@@ -248,7 +340,7 @@ def sync_index(conn):
     removed = set(stored) - {p["id"] for p in posts}
 
     # 3) 모든 chunk를 평평한 리스트로 펴서 한 번에 embed → 다시 글별로 잘라 쓴다.
-    flat = [text for _post, _h, chunks in todo for text in chunks]
+    flat = [c["text"] for _post, _h, chunks in todo for c in chunks]
     vectors = llm.embed(flat, task_type="RETRIEVAL_DOCUMENT") if flat else []
 
     # 4) 저장
@@ -256,11 +348,11 @@ def sync_index(conn):
     for post, h, chunks in todo:
         with conn:  # 정상 종료면 commit, 예외면 rollback
             conn.execute("DELETE FROM rag_chunks WHERE post_id = ?", (post["id"],))
-            for idx, text in enumerate(chunks):
+            for idx, chunk in enumerate(chunks):
                 conn.execute(
-                    "INSERT INTO rag_chunks (post_id, chunk_index, doc_hash, title, text, embedding)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    (post["id"], idx, h, post["title"], text, json.dumps(vectors[i])),
+                    "INSERT INTO rag_chunks (post_id, chunk_index, kind, doc_hash, title, text, embedding)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (post["id"], idx, chunk["kind"], h, post["title"], chunk["text"], json.dumps(vectors[i])),
                 )
                 i += 1
     if removed:
@@ -270,22 +362,28 @@ def sync_index(conn):
     return {"embedded_posts": len(todo), "embedded_chunks": len(flat), "removed_posts": len(removed)}
 
 
-def load_index(conn):
-    """저장된 chunk 전체를 메모리로 읽는다. 각 항목은 아래 모양의 딕셔너리.
+def load_index(conn, kinds=None):
+    """저장된 chunk를 메모리로 읽는다. kinds를 주면 그 종류만(예: ("post",)). 각 항목은 아래 모양.
 
-    {"post_id": 9, "chunk_index": 0, "title": "fork 하고 나니…", "text": "제목: …", "vector": [0.01, …]}
+    {"post_id": 9, "chunk_index": 0, "kind": "post", "title": "fork 하고 나니…", "text": "제목: …",
+     "vector": [0.01, …]}
     """
     ensure_table(conn)
+    sql = "SELECT post_id, chunk_index, kind, title, text, embedding FROM rag_chunks"
+    params = ()
+    if kinds:
+        sql += f" WHERE kind IN ({','.join('?' * len(kinds))})"
+        params = tuple(kinds)
     return [
         {
             "post_id": r["post_id"],
             "chunk_index": r["chunk_index"],
+            "kind": r["kind"],
             "title": r["title"],
             "text": r["text"],
             "vector": json.loads(r["embedding"]),
         }
-        for r in conn.execute(
-            "SELECT post_id, chunk_index, title, text, embedding FROM rag_chunks ORDER BY post_id, chunk_index")
+        for r in conn.execute(sql + " ORDER BY post_id, chunk_index", params)
     ]
 
 
@@ -507,7 +605,7 @@ def retrieve(conn, question, k=DEFAULT_K):
         #20 원래 0.574 / 재작성 0.590 → 0.590  (무관한 글은 여전히 탈락)
     """
     sync_index(conn)
-    items = load_index(conn)
+    items = load_index(conn)  # 본문 + 댓글 조각 전부. 질문의 답은 주로 댓글 조각에 있다
     if not items:
         # 색인이 비었으면 비교할 대상이 없으니 재작성(LLM 호출)도 하지 않는다.
         return {"queries": [question], "hits": []}
@@ -533,7 +631,7 @@ def retrieve(conn, question, k=DEFAULT_K):
     # vector는 768개짜리라 응답·프롬프트에 필요 없으니 빼고 score를 붙인다.
     # matched_by: 점수가 원래 질문("question")에서 나왔는지, 재작성 질의("rewritten")에서 나왔는지. 확인용.
     hits = [
-        {key: item[key] for key in ("post_id", "chunk_index", "title", "text")}
+        {key: item[key] for key in ("post_id", "chunk_index", "kind", "title", "text")}
         | {"score": score, "matched_by": "question" if which == 0 else "rewritten"}
         for score, which, item in ranked
     ]
@@ -567,7 +665,7 @@ def ask(conn, question, k=DEFAULT_K):
     search_query = result["queries"][1] if len(result["queries"]) > 1 else None
     hits = [h for h in retrieved if h["score"] >= MIN_SCORE]
     trace = [
-        {"post_id": h["post_id"], "chunk_index": h["chunk_index"],
+        {"post_id": h["post_id"], "chunk_index": h["chunk_index"], "kind": h["kind"],
          "score": round(h["score"], 3), "used": h["score"] >= MIN_SCORE,
          "matched_by": h["matched_by"]}
         for h in retrieved
@@ -588,6 +686,268 @@ def ask(conn, question, k=DEFAULT_K):
         "sources": _sources(hits) if grounded else [],
         "retrieved": trace,
         "search_query": search_query,
+    }
+
+
+# ---------- 7. Day 4: MCP tool이 쓰는 함수 ----------
+#
+# MCP 서버(mcp_server.py)의 tool은 "입력 검증 + 이 함수 호출 + 결과 포장"만 한다.
+# 검색·추천 로직은 여기(rag.py)에 둬서 Flask 화면이나 Day 5 Agent도 같은 함수를 쓸 수 있게 했다.
+#
+# 여기 없는 것: 중복 글 판단(detect_duplicate)
+#   "비슷한 글 찾기"는 검색(search_posts)이 이미 한다. "그게 중복이냐"는 판단이라 Agent(LLM)가 한다.
+#   tool은 Agent의 손발(조회·실행), 판단은 Agent의 머리. 점수 문턱 하나로 중복을 단정하는 tool을 만들면
+#   "같은 주제지만 다른 질문"을 구분 못 하고, 그 판단 근거도 Agent가 설명할 수 없게 된다.
+
+# search_posts가 chunk를 넉넉히 가져오는 배수.
+# 글 하나가 chunk 여러 개로 나뉘면, 상위 k개 chunk를 글 단위로 합쳤을 때 글이 k개보다 적어진다.
+# 그래서 k×3개 chunk를 먼저 가져와 합친 뒤 k개 글로 자른다.
+POST_SEARCH_OVERFETCH = 3
+
+# 검색 결과에 붙일 미리보기 길이(글자). Agent가 get_post를 부를지 말지 고를 만큼만.
+SNIPPET_CHARS = 160
+
+# 태그 추천에서 볼 이웃 글 수와, 이웃으로 인정할 최소 유사도(관련 없는 글의 태그가 표를 받지 않게).
+# MIN_SCORE(0.6)를 그대로 쓰면 엉뚱한 글도 이웃이 된다. 2026-12-14 실제 Gemini로 잰 이웃 점수:
+#   "alarm-priority ... 안 깨어나요"  → #17 0.791, #29 0.784, #3 0.765 | #22 0.628
+#   "malloc lab ... coalesce"         → #6 0.692, #13 0.656 | #24 0.633, #23 0.63
+#   "BFS로 미로 최단거리 ... 시간 초과" → #14 0.774, #10 0.67 | #21 0.617
+#   "오늘 점심 메뉴 추천 좀"(무관)      → #33 0.641, #32 0.637, #22 0.601  ← 0.6이면 이 셋이 표를 받는다
+# 그래서 0.65로 올렸다(| 왼쪽만 이웃). 검색 문턱처럼 임시값이고 글이 늘면 다시 재 봐야 한다.
+TAG_NEIGHBORS = 5
+TAG_MIN_SCORE = 0.65
+MAX_SUGGESTED_TAGS = 3  # 게시판 규칙(글당 태그 3개)과 같은 값
+
+
+def best_per_post(hits):
+    """chunk 단위 결과 → 글 단위. 같은 글의 chunk가 여러 개면 점수가 가장 높은 하나만 남긴다.
+
+    예) [#12-0 0.70, #31-0 0.65, #12-1 0.61]  →  [#12-0 0.70, #31-0 0.65]
+    점수 큰 순으로 정렬한 뒤 "처음 본 글만" 남기면, 남은 게 곧 그 글의 최고 점수 chunk다.
+    (_sources와 하는 일은 같지만 이쪽은 chunk 딕셔너리를 통째로 남겨서 미리보기를 만들 수 있다.)
+    """
+    seen = set()
+    result = []
+    for h in sorted(hits, key=lambda h: h["score"], reverse=True):
+        if h["post_id"] in seen:
+            continue
+        seen.add(h["post_id"])
+        result.append(h)
+    return result
+
+
+def _snippet(text, limit=SNIPPET_CHARS):
+    text = " ".join(text.split())  # 줄바꿈·연속 공백을 한 칸으로
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def search_posts(conn, query, k=DEFAULT_K):
+    """MCP search_posts용: 질문과 비슷한 글 k개(글 단위, 점수 큰 순).
+
+    rag.retrieve를 그대로 쓰므로 검색어 재작성(generate 1회) + 임베딩(embed 1회)이 든다.
+    MIN_SCORE로 거르지 않고 점수와 relevant(문턱 통과 여부)를 같이 준다.
+    "이 정도면 관련 있나"는 Agent가 점수를 보고 판단할 몫이라서.
+
+    반환 예
+      {"query": "레이지로드가 뭐야", "search_query": "레이지로드 lazy load ...", "min_score": 0.6,
+       "results": [{"post_id": 12, "title": "...", "score": 0.652, "relevant": True,
+                    "snippet": "제목: ... 본문: ..."}, ...]}
+    """
+    found = retrieve(conn, query, k=k * POST_SEARCH_OVERFETCH)
+    posts = best_per_post(found["hits"])[:k]
+    return {
+        "query": query,
+        "search_query": found["queries"][1] if len(found["queries"]) > 1 else None,
+        "min_score": MIN_SCORE,
+        "results": [
+            {"post_id": h["post_id"], "title": h["title"], "score": round(h["score"], 3),
+             "relevant": h["score"] >= MIN_SCORE, "snippet": _snippet(h["text"])}
+            for h in posts
+        ],
+    }
+
+
+def nearest_posts(conn, text, k=TAG_NEIGHBORS):
+    """글 내용(text)과 가장 가까운 기존 글 k개. [{"post_id", "title", "score", "lift"}, ...] 점수 큰 순.
+
+    search와 다른 점: 검색어 재작성(LLM generate)을 하지 않고 임베딩 1회만 쓴다.
+      재작성은 짧은 질문의 표기 차이를 메우려는 것인데, 태그 추천 입력은 제목+본문이라 이미 충분히 길다.
+      무료 티어 요청 수도 아낀다.
+    task_type을 RETRIEVAL_QUERY로 둔 이유: 저장된 색인이 RETRIEVAL_DOCUMENT라서,
+      "이 텍스트로 문서를 찾는다"는 짝(QUERY↔DOCUMENT)을 맞춰야 점수가 search와 같은 척도로 나온다.
+    공지(EXCLUDED_TAGS) 글은 뺀다. 공지는 질문이 아니라 중복 후보도 태그 추천 근거도 될 수 없는데,
+      "검색 먼저 해 주세요" 같은 게시판 일반 내용이라 웬만한 글과 0.60~0.67로 붙는다.
+      (실제로 "비슷한 글이 있다고 알려주면 좋겠다" 본문에 공지가 0.671로 걸렸다.)
+      AI 도우미(ask/search_posts)는 "질문 규칙이 뭐야?" 같은 질문에 공지가 근거가 될 수 있어서 빼지 않는다.
+    """
+    sync_index(conn)
+    excluded = _posts_with_tags(conn, EXCLUDED_TAGS)
+    # 색인에서 빼고 비교한다. 결과에서 나중에 빼면 공지가 k개 자리 하나를 먹어서 k개보다 적게 나온다.
+    # 본문 조각(kind="post")만 비교한다. 입력이 "새로 쓰는 질문"이라 기존 글의 질문 부분과 견줘야 맞다.
+    # 댓글 조각까지 넣으면 "답변 내용이 비슷한 글"이 끼어들고, 짧은 일반 문장 댓글이 아무 글에나 붙는다.
+    items = [item for item in load_index(conn, kinds=("post",)) if item["post_id"] not in excluded]
+    if not items:
+        return []
+    [vector] = llm.embed([text], task_type="RETRIEVAL_QUERY")
+    hits = [{"post_id": item["post_id"], "title": item["title"], "score": score}
+            for score, item in top_k(vector, items, len(items))]
+    posts = best_per_post(hits)  # 전체 글의 글 단위 점수(큰 순)
+    # lift = 이 글 점수 - 전체 글 점수의 중앙값. "평소보다 얼마나 튀는지". 아래 is_neighbor 설명 참고.
+    median = statistics.median(p["score"] for p in posts)
+    for p in posts:
+        p["lift"] = p["score"] - median
+    return posts[:k]
+
+
+# "이웃"(비슷한 글, 태그 추천 근거) 조건: 절대 점수 + 상대 점수(lift) 둘 다 넘어야 한다.
+#
+# 왜 절대 점수만으로는 안 되나
+#   "질문 있어요", "답변을 적극적으로 해주세요"처럼 구체적인 내용이 없는 문장은
+#   모든 글과 골고루 조금씩 비슷하다. 점수 전체가 위로 떠 있어서, 그중 제일 높은 글이 문턱을 넘는다.
+#   2026-12-14 실제 Gemini로 잰 값 (중앙값 → 최고점, 차이):
+#     "답변을 적극적으로 해주세요"   0.624 → 0.666  (+0.04)   ← 0.65를 넘어 엉뚱한 글 3개가 떴다
+#     "질문 있어요"                 0.640 → 0.686  (+0.05)
+#     "realloc 점수가 너무 낮아요"   0.580 → 0.814  (+0.23)   (셋째 #13도 0.677, +0.10)
+#     "fork 다음에 printf가 두 번"   0.571 → 0.834  (+0.26)
+#     "Docker에서 PintOS 빌드"      0.549 → 0.704  (+0.16)   (관련 글 0.676까지 +0.13)
+#   일반 문장 최고점(0.686)과 관련 글 점수(0.676~0.704)가 겹쳐서 절대 문턱으로는 못 가른다.
+#   하지만 "중앙값보다 얼마나 튀나"로 보면 일반 문장은 +0.07 이하, 진짜 비슷한 글은 +0.10 이상으로 갈린다.
+# 0.08은 그 사이 값. MIN_SCORE처럼 임시값이고 글이 늘면 다시 재 봐야 한다.
+#
+# 2026-12-14 구조 기반 청킹(본문 조각만 비교)으로 바꾼 뒤 같은 초안으로 다시 쟀다 (글 37개, 최고점 / lift):
+#                        예전(문서 통째 300자)     지금(본문 조각만)
+#   중복 fork printf     #9 0.844 / +0.27         #9 0.853 / +0.27
+#   중복 lazy load       #12 0.795 / +0.21        #12 0.808 / +0.22
+#   중복 realloc         #6 0.829 / +0.23         #6 0.836 / +0.24
+#   관련 Docker PintOS   #3 0.655 / +0.13         #3 0.661 / +0.12
+#   일반 "질문 있어요"     0.710 / +0.072           0.710 / +0.056
+#   무관 "점심 메뉴 추천"   #37 0.683 / +0.113        #37 0.683 / +0.099
+#   중복은 조금 오르고 일반 문장의 lift는 내려가서 간격이 넓어졌다. seed 글은 원래 대부분 조각 1개였고 댓글도 짧아서
+#   변화 폭은 작다. 0.65 / 0.08은 그대로 둔다.
+#   남는 오탐: "점심 메뉴 추천 좀"이 #37 "mcp 기능으로 추가할만한거 추천해줘"와 이웃이 된다(둘 다 "추천해 줘" 요청 문장).
+#   lift를 0.10으로 올리면 이건(+0.099) 간신히 빠지지만 관련 글(realloc → #13 0.683 / +0.091)도 같이 빠지고,
+#   0.001 차이로 갈리는 값이라 글이 하나만 늘어도 뒤집힌다. 그래서 올리지 않았다.
+#   키워드 점수(BM25)를 더하는 하이브리드도 재 봤지만 이 게시판에선 "추천"이 #37에만 있는 드문 단어라
+#   오히려 점수를 올려서 넣지 않았다. 과정과 수치는 docs/검색-개선-학습노트.md 4.5, 5장.
+NEIGHBOR_MIN_LIFT = 0.08
+
+# 글이 너무 적으면 중앙값이 의미가 없다(글 1개면 중앙값 = 자기 자신이라 lift가 늘 0).
+# 그럴 땐 상대 조건을 끄고 절대 점수만 본다.
+LIFT_MIN_POSTS = 5
+
+
+def is_neighbor(n, min_score, total_posts):
+    """nearest_posts 결과 하나가 이웃 조건(절대 점수 + 상대 점수)을 넘는지."""
+    if n["score"] < min_score:
+        return False
+    return total_posts < LIFT_MIN_POSTS or n["lift"] >= NEIGHBOR_MIN_LIFT
+
+
+def _indexed_post_count(conn):
+    return conn.execute("SELECT COUNT(DISTINCT post_id) FROM rag_chunks").fetchone()[0]
+
+
+# 비슷한 글·태그 추천에서 뺄 태그. db.NOTICE_TAG와 같은 값(rag.py는 Flask에 묶인 db를 직접 쓰지 않으려고 따로 둔다).
+EXCLUDED_TAGS = ("공지",)
+
+
+def _posts_with_tags(conn, tags):
+    """tags 중 하나라도 달린 글 id 집합."""
+    marks = ",".join("?" * len(tags))
+    return {r["post_id"] for r in conn.execute(
+        f"SELECT DISTINCT post_id FROM post_tags WHERE tag IN ({marks})", tags)}
+
+
+# 글쓰기 화면 "비슷한 글" 문턱. 태그 추천 이웃과 같은 값을 쓴다(둘 다 "글 내용 ↔ 기존 글" 비교라서).
+# 2026-12-14 실제 Gemini로 잰 값(초안 → 상위 점수):
+#   같은 질문(중복):  realloc 0.81~0.84, fork printf 0.83, alarm-priority 0.81~0.83, lazy load 0.74~0.76
+#   관련 주제:        BFS 미로 → #10 다익스트라 0.67, Docker PintOS 빌드 → pintos 글들 0.66~0.70
+#   무관:             "오늘 점심 메뉴" → 0.64 이하
+# 0.65면 무관한 글은 빠지고 관련 주제까지는 보인다. 중복인지 판단은 Day 5 Agent 몫이라 여기선 점수만 보여 준다.
+SIMILAR_MIN_SCORE = TAG_MIN_SCORE
+SIMILAR_K = 5
+
+
+def similar_posts(conn, text, k=SIMILAR_K):
+    """글 내용(제목+본문) → 비슷한 기존 글 [{"post_id", "title", "score"}] 점수 큰 순, 문턱 통과한 것만.
+
+    nearest_posts(임베딩 1회, 재작성 없음)에 이웃 조건(is_neighbor: 절대 점수 + lift)만 씌운 것. 글쓰기 화면이 제목 칸을 떠날 때마다 부르므로
+    generate 호출 없이 embed 1회로 끝나게 했다.
+    """
+    found = nearest_posts(conn, text, k)
+    total = _indexed_post_count(conn)
+    return [n for n in found if is_neighbor(n, SIMILAR_MIN_SCORE, total)]
+
+
+def vote_tags(neighbors, max_tags=MAX_SUGGESTED_TAGS):
+    """이웃 글들의 태그로 "점수 가중 투표"를 해서 추천 태그를 고른다 (kNN 분류).
+
+    무엇을
+      새 글과 비슷한 글(이웃)들은 태그도 비슷할 거라고 보고, 이웃의 태그에 표를 준다.
+      이웃마다 1표씩이 아니라 "유사도 점수만큼" 표를 준다(가중 투표). 더 비슷한 글의 태그일수록 더 믿을 만하니까.
+
+    입력: [{"post_id": 3, "score": 0.9, "tags": ["pintos", "thread"]}, ...]  (TAG_MIN_SCORE로 거른 뒤)
+    출력: [(태그, 가중치), ...]  가중치 = 그 태그를 가진 이웃들의 점수 합. 큰 순, 최대 max_tags개.
+
+    예) 이웃 #3 0.9 [pintos, thread] / #17 0.8 [pintos, alarm] / #5 0.6 [thread]
+        → pintos 0.9+0.8 = 1.7, thread 0.9+0.6 = 1.5, alarm 0.8
+        → [("pintos", 1.7), ("thread", 1.5), ("alarm", 0.8)]
+
+    왜 개수 세기가 아니라 점수 합인가
+      malloc 태그: 이웃 0.95, 0.90 → 2표 / 점수합 1.85
+      c 태그     : 이웃 0.62, 0.61, 0.60 → 3표 / 점수합 1.83
+      개수로는 c가 이기지만, 아주 비슷한 두 글이 malloc이라고 하는 쪽이 더 믿을 만하다. 점수합은 malloc.
+      (문턱 근처 이웃이 많을 뿐인 흔한 태그가 이기는 걸 줄인다.)
+
+    동점이면 태그 이름 오름차순: 딕셔너리 순서에 기대지 않고 매번 같은 결과가 나오게(테스트·디버깅용).
+    가중치 반올림은 하지 않는다(0.9+0.8 = 1.7000000000000002). 정렬은 원래 값으로 하고, 표시용 반올림은 suggest_tags가 한다.
+    """
+    weights = {}
+    for n in neighbors:
+        for tag in n["tags"]:
+            weights[tag] = weights.get(tag, 0) + n["score"]
+    # key가 튜플이면 앞 원소부터 비교한다. 가중치에 -를 붙여 내림차순, 같으면 이름 오름차순.
+    ranked = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))
+    return ranked[:max_tags]
+
+
+def _tags_of(conn, post_ids):
+    """글 id 목록 → {id: [태그...]}. db._tags_by_post와 같지만 Flask 없이 연결을 받아서 쓴다."""
+    result = {pid: [] for pid in post_ids}
+    if not post_ids:
+        return result
+    marks = ",".join("?" * len(post_ids))
+    for r in conn.execute(
+            f"SELECT post_id, tag FROM post_tags WHERE post_id IN ({marks}) ORDER BY rowid", post_ids):
+        result[r["post_id"]].append(r["tag"])
+    return result
+
+
+def suggest_tags(conn, text, max_tags=MAX_SUGGESTED_TAGS, k=TAG_NEIGHBORS):
+    """MCP suggest_tags용: 글 내용 → 추천 태그 (LLM 생성 없이 kNN).
+
+    흐름: nearest_posts(임베딩 1회) → is_neighbor(TAG_MIN_SCORE + lift)로 이웃 거름 → 이웃의 태그 조회 → vote_tags
+    LLM에게 "태그 지어줘"라고 하지 않는 이유
+      - 게시판에 이미 있는 태그만 나온다. LLM은 "운영체제", "OS", "os"처럼 비슷한 새 태그를 만들어 태그가 흩어진다.
+      - 왜 그 태그인지(어느 글에서 표가 왔는지) neighbors로 그대로 보여줄 수 있다.
+      - generate 호출이 0번이다.
+
+    반환 예
+      {"suggestions": [{"tag": "pintos", "weight": 1.7}, ...],
+       "neighbors": [{"post_id": 3, "title": "...", "score": 0.9, "tags": ["pintos", "thread"]}, ...]}
+    이웃이 하나도 문턱을 못 넘으면 suggestions도 neighbors도 빈 리스트다.
+    """
+    found = nearest_posts(conn, text, k)
+    total = _indexed_post_count(conn)
+    neighbors = [n for n in found if is_neighbor(n, TAG_MIN_SCORE, total)]
+    tags = _tags_of(conn, [n["post_id"] for n in neighbors])
+    for n in neighbors:
+        n["tags"] = tags[n["post_id"]]
+    votes = vote_tags(neighbors, max_tags)
+    return {
+        "suggestions": [{"tag": tag, "weight": round(weight, 3)} for tag, weight in votes],
+        "neighbors": [{"post_id": n["post_id"], "title": n["title"], "score": round(n["score"], 3),
+                       "tags": n["tags"]} for n in neighbors],
     }
 
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from flask import current_app, g
 
 KST = timezone(timedelta(hours=9))
+NOTICE_TAG = "공지"  # 이 태그가 달린 글은 목록 맨 위 고정, 비슷한 글·태그 추천에서는 제외(rag.py)
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 
@@ -87,10 +88,15 @@ def list_posts(tag=None, q=None, status=None, page=1, per_page=10):
                (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
         FROM posts p
         {where_sql}
-        ORDER BY p.created_at DESC, p.id DESC
+        ORDER BY
+            -- 공지 태그 글을 맨 위에 고정한다. EXISTS는 참이면 1, 거짓이면 0이라 DESC면 공지(1)가 먼저.
+            -- 그다음은 기존처럼 최신순. 필터(태그·검색·답변대기) 결과 안에서만 고정되고,
+            -- OFFSET이 이 정렬 뒤에 적용되니 공지는 1페이지에만 나온다.
+            EXISTS (SELECT 1 FROM post_tags t WHERE t.post_id = p.id AND t.tag = ?) DESC,
+            p.created_at DESC, p.id DESC
         LIMIT ? OFFSET ?
         """,
-        params + [per_page, (page - 1) * per_page],
+        params + [NOTICE_TAG, per_page, (page - 1) * per_page],
     ).fetchall()
 
     posts = [dict(r) for r in rows]
@@ -100,9 +106,12 @@ def list_posts(tag=None, q=None, status=None, page=1, per_page=10):
     return posts, total
 
 
-def get_post(post_id):
-    """글 하나 + 태그 + 댓글(오래된 순). 없으면 None."""
-    conn = get_db()
+def get_post(post_id, conn=None):
+    """글 하나 + 태그 + 댓글(오래된 순). 없으면 None.
+
+    conn을 넘기면 그 연결을 쓴다(MCP 서버처럼 Flask 요청 밖에서 부를 때). 안 넘기면 요청의 연결.
+    """
+    conn = conn or get_db()
     row = conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
     if row is None:
         return None
