@@ -96,6 +96,6 @@ def test_comment_on_missing_post_returns_404(client):
     assert res.status_code == 404
 
 
-def test_ai_endpoints_are_stubbed(client):
-    assert client.post("/api/rag/ask", json={"question": "hi"}).status_code == 501
+def test_agent_endpoint_is_stubbed(client):
+    # /api/rag/ask는 Day 3에 구현 → tests/test_rag_api.py
     assert client.post("/api/agent/run", json={"request": "hi"}).status_code == 501

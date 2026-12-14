@@ -137,3 +137,110 @@ def test_deleting_post_cascades_chunks(seeded_conn):
     index_posts(seeded_conn, FakeEmbedder(), post_ids=[5])
     seeded_conn.execute("DELETE FROM posts WHERE id = 5")
     assert count_chunks(seeded_conn, 5) == 0
+
+
+# ---------- search (Day 3) ----------
+# 2차원 벡터를 손으로 정해 두고 질문 [1, 0]과의 코사인 점수를 예측한다.
+#   post 1: chunk0 [1, 0] → 1.0,  chunk1 [0.8, 0.6] → 0.8   (한 글이 chunk 2개)
+#   post 2: [0.6, 0.8] → 0.6
+#   post 3: [0, 1]     → 0.0
+#   post 4: [-1, 0]    → -1.0
+
+from services.vector_store import search  # noqa: E402
+
+QUERY = np.array([1.0, 0.0], dtype=np.float32)
+
+
+def _chunk(post_id, idx, title="t", text="x"):
+    return {"post_id": post_id, "chunk_idx": idx, "title": title, "text": text}
+
+
+@pytest.fixture
+def scored_conn(seeded_conn):
+    chunks = [
+        _chunk(1, 0, "글1", "글1 앞부분"),
+        _chunk(1, 1, "글1", "글1 뒷부분"),
+        _chunk(2, 0, "글2", "글2"),
+        _chunk(3, 0, "글3", "글3"),
+        _chunk(4, 0, "글4", "글4"),
+    ]
+    vectors = np.array([[1, 0], [0.8, 0.6], [0.6, 0.8], [0, 1], [-1, 0]], dtype=np.float32)
+    save_chunks(seeded_conn, chunks, vectors, "fake-embedding")
+    seeded_conn.commit()
+    return seeded_conn
+
+
+def test_search_sorted_by_score_desc(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=3)
+    assert [h["post_id"] for h in hits] == [1, 2, 3]
+    scores = [h["score"] for h in hits]
+    assert scores == sorted(scores, reverse=True)
+    np.testing.assert_allclose(scores, [1.0, 0.6, 0.0], atol=1e-6)
+
+
+def test_search_result_has_chunk_fields_and_float_score(scored_conn):
+    hit = search(scored_conn, QUERY, "fake-embedding", k=1)[0]
+    assert {"chunk_id", "post_id", "chunk_idx", "title", "text", "score"} <= hit.keys()
+    assert type(hit["score"]) is float  # numpy.float32가 아니라 파이썬 float
+
+
+def test_search_keeps_best_chunk_per_post(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=5)
+    post_ids = [h["post_id"] for h in hits]
+    assert len(post_ids) == len(set(post_ids)), "같은 게시글이 두 번 나오면 안 됨"
+    first = hits[0]
+    assert first["post_id"] == 1 and first["chunk_idx"] == 0  # 0.8짜리 chunk1이 아니라 1.0짜리 chunk0
+    assert first["text"] == "글1 앞부분"
+
+
+def test_search_respects_k(scored_conn):
+    assert len(search(scored_conn, QUERY, "fake-embedding", k=2)) == 2
+    assert len(search(scored_conn, QUERY, "fake-embedding", k=1)) == 1
+
+
+def test_search_k_larger_than_posts_returns_all_posts(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=10)
+    assert len(hits) == 4  # chunk는 5개지만 게시글은 4개
+
+
+def test_search_empty_index(seeded_conn):
+    assert search(seeded_conn, QUERY, "fake-embedding", k=3) == []
+
+
+def test_search_ignores_other_model(scored_conn):
+    save_chunks(scored_conn, [_chunk(5, 0, "다른 모델")], np.array([[1, 0]], dtype=np.float32), "other-model")
+    hits = search(scored_conn, QUERY, "fake-embedding", k=10)
+    assert 5 not in [h["post_id"] for h in hits]
+    assert search(scored_conn, QUERY, "unknown-model", k=3) == []
+
+
+# ---------- 개선 2: 게시글당 chunk 여러 개 (max_per_post) ----------
+# scored_conn 점수: 글1 chunk0 1.0, 글1 chunk1 0.8, 글2 0.6, 글3 0.0, 글4 -1.0
+
+def test_search_max_per_post_allows_two_chunks_of_same_post(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=5, max_per_post=2)
+    assert [(h["post_id"], h["chunk_idx"]) for h in hits] == [(1, 0), (1, 1), (2, 0), (3, 0), (4, 0)]
+
+
+def test_search_k_counts_chunks_not_posts(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=2, max_per_post=2)
+    assert [(h["post_id"], h["chunk_idx"]) for h in hits] == [(1, 0), (1, 1)]  # 2자리 모두 글1
+
+
+def test_search_max_per_post_still_sorted_by_score(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=3, max_per_post=2)
+    np.testing.assert_allclose([h["score"] for h in hits], [1.0, 0.8, 0.6], atol=1e-6)
+
+
+def test_search_max_per_post_limits_count(seeded_conn):
+    chunks = [_chunk(1, i, "긴 글") for i in range(3)] + [_chunk(2, 0, "짧은 글")]
+    vectors = np.array([[1, 0], [0.9, 0.1], [0.8, 0.2], [0.5, 0.5]], dtype=np.float32)
+    save_chunks(seeded_conn, chunks, vectors, "fake-embedding")
+    hits = search(seeded_conn, QUERY, "fake-embedding", k=4, max_per_post=2)
+    assert [h["post_id"] for h in hits] == [1, 1, 2]  # 글1 chunk2는 3번째라 탈락
+    assert [h["chunk_idx"] for h in hits[:2]] == [0, 1]
+
+
+def test_search_max_per_post_larger_than_chunks(scored_conn):
+    hits = search(scored_conn, QUERY, "fake-embedding", k=10, max_per_post=5)
+    assert len(hits) == 5  # chunk가 5개뿐

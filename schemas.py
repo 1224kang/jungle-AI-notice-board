@@ -34,3 +34,7 @@ class PostCreate(_Base):
 class CommentCreate(_Base):
     author: str = Field(min_length=1, max_length=50)
     body: str = Field(min_length=1, max_length=2_000)
+
+
+class RagAsk(_Base):
+    question: str = Field(min_length=1, max_length=500)
