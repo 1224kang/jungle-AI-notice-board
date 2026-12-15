@@ -2,6 +2,7 @@
 
 테이블 구조: posts / comments / tags / post_tags (게시글-태그 N:M)
           chunks (Day 2, RAG용 chunk + 임베딩 벡터)
+          tool_calls (Day 4, MCP tool 호출 로그)
 """
 import sqlite3
 from pathlib import Path
@@ -50,12 +51,27 @@ CREATE TABLE IF NOT EXISTS chunks (
     UNIQUE (post_id, chunk_idx)
 );
 
+-- Day 4: tool 호출 로그. 성공·실패와 상관없이 call_tool이 한 번 부를 때마다 한 행
+-- args: 검증 전 받은 인자 그대로(JSON 문자열) → 잘못된 인자로 실패한 호출도 무엇이 들어왔는지 남는다
+-- run_id: Day 5 Agent 실행 ID. 테스트·스크립트에서 직접 부르면 NULL
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT,
+    tool         TEXT NOT NULL,
+    args         TEXT NOT NULL,
+    ok           INTEGER NOT NULL,
+    error_code   TEXT,
+    duration_ms  INTEGER NOT NULL,
+    created_at   TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_post_id ON chunks(post_id);
 CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at);
 """
 
 DROP_ALL = """
+DROP TABLE IF EXISTS tool_calls;
 DROP TABLE IF EXISTS chunks;
 DROP TABLE IF EXISTS post_tags;
 DROP TABLE IF EXISTS tags;
