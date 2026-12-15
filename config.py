@@ -22,3 +22,8 @@ CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "100"))
 RAG_TOP_K = int(os.getenv("RAG_TOP_K", "4"))
 RAG_MAX_CHUNKS_PER_POST = int(os.getenv("RAG_MAX_CHUNKS_PER_POST", "2"))
 RAG_MIN_SCORE = float(os.getenv("RAG_MIN_SCORE", "0.70"))
+
+# Day 4: detect_duplicate tool. 후보는 RAG_MIN_SCORE 이상, 그중 최고점이 HIGH 이상이면 "중복 가능성 높음"
+# 0.85는 임시값. 실제 Gemini 점수를 찍어 보고 Day 3처럼 다시 정한다
+DUPLICATE_TOP_K = int(os.getenv("DUPLICATE_TOP_K", "3"))
+DUPLICATE_HIGH_SCORE = float(os.getenv("DUPLICATE_HIGH_SCORE", "0.85"))

@@ -30,7 +30,19 @@ def _tags_by_post(conn: sqlite3.Connection, post_ids: list[int]) -> dict[int, li
     return result
 
 
-def list_posts(conn: sqlite3.Connection, tag: str | None = None, q: str | None = None) -> list[dict]:
+def list_posts(
+    conn: sqlite3.Connection,
+    tag: str | None = None,
+    q: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """게시글 목록. 모든 조건은 선택이고 AND로 묶인다.
+
+    since / until: "YYYY-MM-DD". until은 그날 하루 전체를 포함한다. (Day 4 search_posts tool용)
+    limit: 최신순으로 앞에서 몇 개까지
+    """
     where, params = [], []
     if tag:
         where.append(
@@ -41,6 +53,13 @@ def list_posts(conn: sqlite3.Connection, tag: str | None = None, q: str | None =
     if q:
         where.append("(p.title LIKE ? OR p.body LIKE ?)")
         params += [f"%{q}%", f"%{q}%"]
+    if since:
+        where.append("p.created_at >= ?")
+        params.append(since)
+    if until:
+        # created_at은 "2026-12-07T09:30:00" 문자열. until 날짜의 다음 날 0시 전까지를 포함
+        where.append("p.created_at < date(?, '+1 day')")
+        params.append(until)
 
     sql = """
         SELECT p.id, p.title, p.author, p.created_at,
@@ -50,6 +69,9 @@ def list_posts(conn: sqlite3.Connection, tag: str | None = None, q: str | None =
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY p.created_at DESC, p.id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(limit)
 
     posts = [dict(row) for row in conn.execute(sql, params).fetchall()]
     tags = _tags_by_post(conn, [p["id"] for p in posts])

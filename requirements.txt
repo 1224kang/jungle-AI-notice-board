@@ -4,3 +4,4 @@ python-dotenv>=1.0
 pytest>=8.3
 numpy>=2.0
 google-genai>=1.0
+mcp>=2.3
