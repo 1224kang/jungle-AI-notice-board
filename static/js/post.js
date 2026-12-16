@@ -56,18 +56,22 @@ document.getElementById("comment-form").addEventListener("submit", async (e) => 
   }
 });
 
-// Day 4~5: summarize_thread tool 또는 Agent로 연결. 지금은 501 응답을 그대로 보여준다.
+// Day 5: Agent summary 유형 (get_post → LLM 요약)
 document.getElementById("summary-btn").addEventListener("click", async () => {
   const box = document.getElementById("summary");
-  box.textContent = "요약 중...";
+  const btn = document.getElementById("summary-btn");
+  btn.disabled = true;
+  box.innerHTML = `<p class="status">AI가 글과 댓글을 읽고 있어요...</p>`;
   try {
     const result = await api("/api/agent/run", {
       method: "POST",
       body: { request: "이 게시글 댓글 흐름을 정리해줘", post_id: Number(postId) },
     });
-    box.textContent = result.answer;
+    box.innerHTML = renderAgentResult(result);
   } catch (err) {
-    box.textContent = err.message;
+    box.innerHTML = `<p class="error">${renderError(err)}</p>`;
+  } finally {
+    btn.disabled = false;
   }
 });
 

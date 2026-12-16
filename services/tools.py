@@ -34,7 +34,7 @@ from pydantic import BaseModel, ValidationError
 
 import config
 from db import posts_repo
-from schemas import DetectDuplicateArgs, GetPostArgs, SearchPostsArgs, SuggestTagsArgs
+from schemas import CreatePostDraftArgs, DetectDuplicateArgs, GetPostArgs, SearchPostsArgs, SuggestTagsArgs
 from services.embeddings import Embedder
 from services.llm import LLMError
 from services.vector_store import search
@@ -159,8 +159,8 @@ def detect_duplicate_tool(
 
 SUGGEST_TAGS_SYSTEM = """너는 정글 학습 게시판의 태그 추천 도우미다.
 규칙:
-1. 글의 핵심 주제를 나타내는 태그를 추천한다.
-2. [기존 태그] 목록에 알맞은 태그가 있으면 새로 만들지 말고 그대로 쓴다.
+1. 글의 핵심 주제를 나타내는 태그를 추천한다. 후보 목록에 있다는 이유만으로 관련 없는 태그를 고르지 않는다.
+2. [비슷한 글의 태그]나 [기존 태그]에 알맞은 태그가 있으면 새로 만들지 말고 그 표기 그대로 쓴다.
 3. 태그는 공백 없는 짧은 명사로 쓴다. (예: 운영체제, 문맥교환, TCP)
 4. 태그만 쉼표로 구분해서 한 줄로 답한다. 설명, 번호, 따옴표는 붙이지 않는다.
 """
@@ -179,6 +179,41 @@ def popular_tags(conn: sqlite3.Connection, limit: int = 30) -> list[str]:
         (limit,),
     ).fetchall()
     return [r["name"] for r in rows]
+
+
+def similar_post_tags(
+    ctx: ToolContext,
+    title: str,
+    body: str,
+    k: int = config.TAG_SIMILAR_POSTS,
+    min_score: float = config.RAG_MIN_SCORE,
+) -> list[str]:
+    """초안과 비슷한 글들이 쓴 태그. 비슷한 글 순서대로, 중복 없이.
+
+    인기 태그만 보여 주면 글 주제와 상관없는 상위 태그만 후보가 되고, 한두 번 쓰인 태그는 목록에서 빠진다.
+    비슷한 글의 태그를 후보로 주면 이 글 주제에서 게시판이 이미 쓰는 표기를 LLM이 알 수 있다.
+
+    임베딩이 없거나(ctx.embedder=None) 임베딩 호출이 실패하면 빈 목록 → 인기 태그만으로 추천한다.
+    (태그 추천은 보조 기능이라 검색 실패로 tool 전체를 실패시키지 않는다)
+    """
+    if ctx.embedder is None:
+        return []
+    try:
+        query_vec = ctx.embedder.embed([f"제목: {title}\n본문: {body}"], task="query")[0]
+    except LLMError:
+        return []
+    hits = search(ctx.conn, query_vec, ctx.embedder.model, k, max_per_post=1)
+    tags: list[str] = []
+    seen: set[str] = set()
+    for h in hits:
+        if h["score"] < min_score:
+            continue
+        post = posts_repo.get_post(ctx.conn, h["post_id"])
+        for t in (post or {}).get("tags", []):
+            if t.lower() not in seen:
+                seen.add(t.lower())
+                tags.append(t)
+    return tags
 
 
 def parse_tags(text: str, max_tags: int) -> list[str]:
@@ -214,8 +249,11 @@ def suggest_tags_tool(ctx: ToolContext, args: SuggestTagsArgs) -> dict:
 
     규칙
         1. 프롬프트(user 메시지) 형식
+               [비슷한 글의 태그]
+               문맥교환, 스레드, ...          ← similar_post_tags(): 초안과 비슷한 글들의 태그 (Day 5)
+
                [기존 태그]
-               운영체제, 알고리즘, ...        ← popular_tags(ctx.conn)을 ", "로 이어 붙인 것
+               운영체제, 알고리즘, ...        ← popular_tags() 상위 15개 중 위에 없는 것
 
                [글]
                제목: {title}
@@ -227,8 +265,12 @@ def suggest_tags_tool(ctx: ToolContext, args: SuggestTagsArgs) -> dict:
         4. 정리한 결과가 비어 있으면 ToolError("NO_TAGS", "추천할 태그를 만들지 못했습니다.")
         - LLMError는 여기서 잡지 않는다. (call_tool이 LLM_ERROR로 바꾼다)
     """
+    similar = similar_post_tags(ctx, args.title, args.body)
+    seen = {t.lower() for t in similar}
+    popular = [t for t in popular_tags(ctx.conn, config.TAG_POPULAR_LIMIT) if t.lower() not in seen]
     prompt = (
-        f"[기존 태그]\n{', '.join(popular_tags(ctx.conn))}\n\n"
+        f"[비슷한 글의 태그]\n{', '.join(similar) or '없음'}\n\n"
+        f"[기존 태그]\n{', '.join(popular)}\n\n"
         f"[글]\n제목: {args.title}\n본문: {args.body}\n\n"
         f"태그를 최대 {args.max_tags}개 추천해줘."
     )
@@ -237,6 +279,93 @@ def suggest_tags_tool(ctx: ToolContext, args: SuggestTagsArgs) -> dict:
     if not tags:
         raise ToolError("NO_TAGS", "추천할 태그를 만들지 못했습니다.")
     return {"tags": tags}
+
+
+# ---------- tool 5: create_post_draft (Day 5) ----------
+
+CREATE_DRAFT_SYSTEM = """너는 정글 학습 게시판의 글쓰기 도우미다. 사용자의 메모를 게시판 질문 글 초안으로 정리한다.
+규칙:
+1. 반드시 JSON 객체 하나만 답한다. 코드 블록, 설명은 쓰지 않는다.
+   {"title": "제목", "body": "본문", "tags": ["태그", ...]}
+2. title: 질문의 핵심이 구체적으로 드러나게 40자 안팎으로 새로 짓는다.
+   [기존 제목]에 있는 제목을 그대로 쓰거나 살짝만 바꿔 쓰지 않는다.
+3. body: 아래 구조로 쓴다. 각 칸에는 사용자가 쓴 내용만 옮겨 담는다.
+   사용자가 쓰지 않은 사실, 경험, 코드, 설명을 지어내지 않는다. 채울 내용이 없는 칸은 "(여기에 작성)"으로 남긴다.
+   ## 궁금한 점
+   ## 지금까지 이해한 것
+   ## 헷갈리는 부분
+4. tags: 글의 핵심 주제를 최대 {max_tags}개 고른다. [비슷한 글의 태그]나 [기존 태그]에 알맞은 것이 있으면 그 표기 그대로 쓰고,
+   후보에 있다는 이유만으로 관련 없는 태그를 고르지 않는다.
+"""
+
+
+def parse_json_object(text: str) -> dict | None:
+    """LLM 답에서 첫 JSON 객체를 꺼낸다. ```json 코드 블록으로 감싸 와도 읽는다. (Agent도 같이 쓴다)"""
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def normalize_title(title: str) -> str:
+    return re.sub(r"[\s\W_]+", "", title).lower()
+
+
+def copies_existing_title(conn: sqlite3.Connection, title: str) -> int | None:
+    """제목이 기존 게시글 제목과 (공백·문장부호 무시하고) 같으면 그 글 ID."""
+    target = normalize_title(title)
+    for row in conn.execute("SELECT id, title FROM posts"):
+        if normalize_title(row["title"]) == target:
+            return row["id"]
+    return None
+
+
+def create_post_draft_tool(ctx: ToolContext, args: CreatePostDraftArgs) -> dict:
+    """메모를 게시판 글 초안(제목, 본문 구조, 태그)으로 만든다. LLM을 쓴다. 저장하지 않는다.
+
+    출력   {"title": str, "body": str, "tags": [...], "warnings": [str, ...]}
+
+    규칙
+        - 태그 후보는 suggest_tags와 같다: 비슷한 글의 태그 + 인기 태그. LLM 호출은 한 번에 제목·본문·태그를 함께 받는다.
+        - LLM 답이 JSON이 아니거나 title/body가 비면 ToolError("BAD_DRAFT")
+        - 제목이 기존 글 제목과 같으면 실패시키지 않고 warnings에 남긴다. (호출한 쪽이 판단)
+        - 태그는 parse_tags로 정리한다. (비어도 실패 아님)
+    """
+    hint_title = args.title or args.content.splitlines()[0][:100]
+    similar = similar_post_tags(ctx, hint_title, args.content)
+    seen = {t.lower() for t in similar}
+    popular = [t for t in popular_tags(ctx.conn, config.TAG_POPULAR_LIMIT) if t.lower() not in seen]
+    prompt = (
+        f"[비슷한 글의 태그]\n{', '.join(similar) or '없음'}\n\n"
+        f"[기존 태그]\n{', '.join(popular)}\n\n"
+        + (f"[사용자가 정한 제목]\n{args.title}\n\n" if args.title else "")
+        + f"[사용자 메모]\n{args.content}\n\n초안 JSON:"
+    )
+    answer = ctx.llm(prompt, system=CREATE_DRAFT_SYSTEM.replace("{max_tags}", str(args.max_tags)),
+                     temperature=0.3, max_tokens=1500)
+    data = parse_json_object(answer)
+    title = data.get("title") if data else None
+    body = data.get("body") if data else None
+    if not isinstance(title, str) or not title.strip() or not isinstance(body, str) or not body.strip():
+        raise ToolError("BAD_DRAFT", "초안을 만들지 못했습니다. (AI 응답 형식 오류)")
+
+    raw_tags = data.get("tags")
+    tags_text = ", ".join(str(t) for t in raw_tags) if isinstance(raw_tags, list) else str(raw_tags or "")
+    title = title.strip()[:200]
+    warnings = []
+    copied = copies_existing_title(ctx.conn, title)
+    if copied:
+        warnings.append(f"제목이 기존 #{copied} 글 제목과 같습니다. 다른 제목을 쓰는 게 좋습니다.")
+    return {
+        "title": title,
+        "body": body.strip()[:10_000],
+        "tags": parse_tags(tags_text, args.max_tags),
+        "warnings": warnings,
+    }
 
 
 # ---------- 등록표 ----------
@@ -271,6 +400,14 @@ TOOLS: dict[str, Tool] = {
             "추천만 하고 저장하지 않는다.",
             args_model=SuggestTagsArgs,
             func=suggest_tags_tool,
+        ),
+        Tool(
+            name="create_post_draft",
+            description="사용자의 메모를 게시판 글 초안(새 제목, '궁금한 점/이해한 것/헷갈리는 부분' 구조의 본문, 태그)으로 만든다. "
+            "글쓰기 보조나 새 글 작성을 도울 때 쓴다. 사용자가 쓰지 않은 내용은 채우지 않고 저장하지도 않는다. "
+            "태그만 필요하면 suggest_tags를 쓴다.",
+            args_model=CreatePostDraftArgs,
+            func=create_post_draft_tool,
         ),
     ]
 }

@@ -42,8 +42,8 @@ def logs(conn):
 
 # ---------- 등록표 ----------
 
-def test_four_tools_registered():
-    assert set(TOOLS) == {"get_post", "search_posts", "detect_duplicate", "suggest_tags"}
+def test_tools_registered():
+    assert set(TOOLS) == {"get_post", "search_posts", "detect_duplicate", "suggest_tags", "create_post_draft"}
 
 
 def test_list_tools_has_name_description_schema():
@@ -380,3 +380,67 @@ def test_suggest_tags_invalid_args_does_not_call_llm(seeded_conn, args):
     res = call_tool(ctx_of(seeded_conn, llm=llm), "suggest_tags", args)
     assert res["error"]["code"] == "INVALID_ARGUMENTS"
     assert llm.calls == 0  # 검증에서 막히면 LLM을 부르지 않는다
+
+
+# ---------- create_post_draft (Day 5) ----------
+
+DRAFT_JSON = json.dumps(
+    {"title": "TCP 연결은 왜 3번 주고받아야 하나요?",
+     "body": "## 궁금한 점\nTCP 3-way handshake가 왜 필요한지\n## 지금까지 이해한 것\n(여기에 작성)\n## 헷갈리는 부분\n(여기에 작성)",
+     "tags": ["#네트워크", "TCP", "tcp", "소켓"]},
+    ensure_ascii=False,
+)
+
+
+def test_create_post_draft_ok(seeded_conn):
+    llm = FakeLLM(DRAFT_JSON)
+    res = call_tool(ctx_of(seeded_conn, llm=llm), "create_post_draft", {"content": "TCP 3-way handshake가 왜 필요한지 궁금"})
+    assert res["ok"] is True
+    r = res["result"]
+    assert r["title"] == "TCP 연결은 왜 3번 주고받아야 하나요?"
+    assert "## 궁금한 점" in r["body"]
+    assert r["tags"] == ["네트워크", "TCP", "소켓"]  # parse_tags로 정리 (# 제거, 대소문자 중복 제거)
+    assert r["warnings"] == []
+    assert "[사용자 메모]" in llm.last_prompt and "[기존 태그]" in llm.last_prompt
+    assert "지어내지 않는다" in llm.last_system
+
+
+def test_create_post_draft_accepts_code_block(seeded_conn):
+    res = call_tool(ctx_of(seeded_conn, llm=FakeLLM(f"```json\n{DRAFT_JSON}\n```")),
+                    "create_post_draft", {"content": "메모"})
+    assert res["ok"] is True
+
+
+def test_create_post_draft_warns_copied_title(seeded_conn):
+    existing = seeded_conn.execute("SELECT id, title FROM posts ORDER BY id LIMIT 1").fetchone()
+    answer = json.dumps({"title": existing["title"] + " ", "body": "본문", "tags": []}, ensure_ascii=False)
+    res = call_tool(ctx_of(seeded_conn, llm=FakeLLM(answer)), "create_post_draft", {"content": "메모"})
+    assert res["ok"] is True
+    assert f"#{existing['id']}" in res["result"]["warnings"][0]
+
+
+@pytest.mark.parametrize("answer", ["그냥 문장", '{"title": "", "body": "x"}', '{"title": "t"}'])
+def test_create_post_draft_bad_answer(seeded_conn, answer):
+    res = call_tool(ctx_of(seeded_conn, llm=FakeLLM(answer)), "create_post_draft", {"content": "메모"})
+    assert res["error"]["code"] == "BAD_DRAFT"
+
+
+def test_create_post_draft_uses_similar_post_tags(seeded_conn):
+    # 모든 chunk와 질문이 같은 벡터 → 유사도 1.0 → 비슷한 글의 태그가 후보로 들어간다
+    vec = np.array([1, 0, 0, 0], dtype=np.float32)
+    posts = seeded_conn.execute("SELECT id, title FROM posts ORDER BY id LIMIT 2").fetchall()
+    save_chunks(seeded_conn, [{"post_id": p["id"], "chunk_idx": 0, "title": p["title"], "text": "x"} for p in posts],
+                np.tile(vec, (len(posts), 1)), MODEL)
+    llm = FakeLLM(DRAFT_JSON)
+    call_tool(ctx_of(seeded_conn, embedder=StubEmbedder(vec), llm=llm), "create_post_draft", {"content": "메모"})
+    first_tag = seeded_conn.execute(
+        "SELECT t.name FROM tags t JOIN post_tags pt ON pt.tag_id = t.id WHERE pt.post_id = ? LIMIT 1", (posts[0]["id"],)
+    ).fetchone()["name"]
+    section = llm.last_prompt.split("[기존 태그]")[0]
+    assert "[비슷한 글의 태그]" in section and first_tag in section
+
+
+def test_create_post_draft_invalid_args(seeded_conn):
+    llm = FakeLLM(DRAFT_JSON)
+    res = call_tool(ctx_of(seeded_conn, llm=llm), "create_post_draft", {"content": "  "})
+    assert res["error"]["code"] == "INVALID_ARGUMENTS" and llm.calls == 0

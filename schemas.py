@@ -42,6 +42,15 @@ class RagAsk(_Base):
     question: str = Field(min_length=1, max_length=500)
 
 
+class AgentRun(_Base):
+    """POST /api/agent/run 요청. request만 필수, 나머지는 화면이 아는 맥락(글쓰기 초안, 보고 있는 글)."""
+
+    request: str = Field(min_length=1, max_length=2_000)
+    title: str | None = Field(default=None, max_length=200)
+    body: str | None = Field(default=None, max_length=10_000)
+    post_id: int | None = Field(default=None, ge=1)
+
+
 # ---------- Day 4: tool 입력 ----------
 # Field(description=...)은 model_json_schema()의 inputSchema에 그대로 들어가 LLM이 읽는다.
 # 숫자가 "19"처럼 문자열로 와도 pydantic 기본 동작대로 19로 바꿔 받는다. (REST API와 같음)
@@ -73,4 +82,10 @@ class DetectDuplicateArgs(_Base):
 class SuggestTagsArgs(_Base):
     title: str = Field(min_length=1, max_length=200, description="글 제목")
     body: str = Field(min_length=1, max_length=10_000, description="글 본문")
+    max_tags: int = Field(default=3, ge=1, le=5, description="추천할 태그 최대 개수 (1~5)")
+
+
+class CreatePostDraftArgs(_Base):
+    content: str = Field(min_length=1, max_length=10_000, description="사용자가 쓰려는 글 내용 (대충 쓴 메모여도 된다)")
+    title: str | None = Field(default=None, max_length=200, description="사용자가 정한 제목 초안 (없으면 생략)")
     max_tags: int = Field(default=3, ge=1, le=5, description="추천할 태그 최대 개수 (1~5)")

@@ -6,12 +6,22 @@
     python -m services.llm "프로세스와 스레드 차이를 한 줄로 설명해줘"
 """
 import sys
+import time
 
 import config
 
 
 class LLMError(RuntimeError):
     """키 누락, 한도 초과, 네트워크 오류 등 LLM 호출 실패."""
+
+
+# 잠깐 기다리면 풀리는 오류. 503 UNAVAILABLE(서버 혼잡), 429 RESOURCE_EXHAUSTED(분당 한도)
+TRANSIENT_MARKERS = ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "overloaded")
+RETRY_DELAYS = (1.0, 3.0)  # 실패하면 1초, 3초 쉬고 다시 시도 (총 3번)
+
+
+def is_transient(e: Exception) -> bool:
+    return any(m in str(e) for m in TRANSIENT_MARKERS)
 
 
 _client = None
@@ -42,20 +52,25 @@ def ask_llm(
     """
     from google.genai import types
 
-    try:
-        resp = _get_client().models.generate_content(
-            model=config.GEMINI_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                temperature=temperature,
-                max_output_tokens=max_tokens,
-            ),
-        )
-    except LLMError:
-        raise
-    except Exception as e:  # SDK 예외 종류가 많아 한 번에 감싼다
-        raise LLMError(f"LLM 호출 실패: {e}") from e
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            resp = _get_client().models.generate_content(
+                model=config.GEMINI_MODEL,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    temperature=temperature,
+                    max_output_tokens=max_tokens,
+                ),
+            )
+            break
+        except LLMError:
+            raise
+        except Exception as e:  # SDK 예외 종류가 많아 한 번에 감싼다
+            if is_transient(e) and attempt < len(RETRY_DELAYS):
+                time.sleep(RETRY_DELAYS[attempt])
+                continue
+            raise LLMError(f"LLM 호출 실패: {e}") from e
 
     if not resp.text:
         raise LLMError("LLM이 빈 응답을 돌려줬습니다.")

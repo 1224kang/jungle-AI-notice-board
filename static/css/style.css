@@ -130,3 +130,38 @@ button.secondary:hover { background: #eff6ff; }
   white-space: pre-wrap;
 }
 .ai-box:empty { display: none; }
+
+/* Day 5: Agent 결과 */
+.agent-result { white-space: normal; }
+.agent-answer { white-space: pre-wrap; margin: 8px 0; }
+.agent-section { margin-top: 14px; }
+.agent-section h3 { font-size: 14px; margin: 0 0 6px; color: var(--muted); }
+.agent-section ul, .agent-trace ol { margin: 0; padding-left: 20px; }
+.agent-section li, .agent-trace li { margin: 3px 0; }
+.agent-section a, .agent-answer a { color: var(--primary); }
+.agent-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.suggested-title { font-weight: 600; }
+.badge { padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.badge.high { background: #fee2e2; color: #b91c1c; }
+.badge.possible { background: #fef3c7; color: #92400e; }
+.badge.none { background: #dcfce7; color: #166534; }
+button.small { padding: 4px 10px; font-size: 13px; }
+.agent-trace { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; font-size: 14px; }
+.agent-trace summary { cursor: pointer; }
+.agent-trace code { background: var(--tag-bg); color: var(--tag-text); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+
+/* Day 5: AI 도우미 예시 버튼, 모드 선택 */
+.examples { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.examples .hint { margin: 0 4px 0 0; }
+button.chip {
+  padding: 4px 12px; font-size: 13px; border-radius: 999px;
+  background: var(--tag-bg); color: var(--tag-text); border: 1px solid transparent;
+}
+button.chip:hover { background: #e0e7ff; }
+.actions .mode { margin: 0 auto 0 0; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: normal; }
+.actions .mode input { width: auto; margin: 0; }
+.suggested-body {
+  white-space: pre-wrap; background: #fff; border: 1px solid var(--border); border-radius: 6px;
+  padding: 10px 12px; margin: 0 0 8px; font: inherit; font-size: 14px;
+}
+.warning { color: #92400e; background: #fef3c7; border-radius: 6px; padding: 6px 10px; font-size: 13px; margin: 10px 0 0; }
