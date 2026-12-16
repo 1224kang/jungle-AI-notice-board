@@ -1,16 +1,29 @@
 <aside class="side">
-  {# 라디오: 시안 모양만. 채널별 실제 데이터(답변대기·새 답변·AI 브리핑) 연결은 다음 단계 #}
-  <div class="radio off" role="group" aria-label="게시판 라디오 (준비 중)">
+  {# 게시판 라디오: 채널 데이터(radio.channels)를 JSON으로 같이 보내고 static/radio.js가 채널 전환·자동 넘김을 한다.
+     JS가 꺼져 있어도 첫 채널 첫 항목은 보이도록 서버에서 미리 채워 둔다. #}
+  {% set ch0 = radio[0] %}
+  <div class="radio on" id="radio" role="group" aria-label="게시판 라디오">
     <div class="face">
-      <div class="presetk"><button type="button" disabled>1</button><button type="button" disabled>2</button><button type="button" disabled>3</button></div>
-      <div class="lcd"><div class="f"><small>FM</small><b>88.1</b></div><span class="nm">게시판 라디오 · 준비 중</span></div>
-      <span class="knob" aria-hidden="true"></span>
+      <div class="presetk">
+        {% for c in radio %}<button type="button" data-preset="{{ loop.index0 }}" aria-label="{{ c.name }} 채널" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ loop.index }}</button>{% endfor %}
+      </div>
+      <div class="lcd" aria-live="polite"><div class="f"><small>FM</small><b data-f>{{ ch0.freq }}</b></div><span class="nm" data-n>{{ ch0.name }}</span></div>
+      <button type="button" class="knob" data-knob aria-label="다음 채널로 돌리기"></button>
     </div>
+    <div class="ticker"><div class="track" data-track></div></div>
     <div class="deck">
-      <div class="onair"><i>OFF AIR</i><span>0 / 0</span></div>
-      <p class="now">답변대기·새 답변·AI 브리핑 채널이 곧 송출될 예정이야.</p>
+      <div class="onair"><i>ON AIR</i><span data-count>{{ '1' if ch0['items'] else '0' }} / {{ ch0['items'] | length }}</span></div>
+      {% if ch0['items'] %}
+      <a class="now" data-now href="{{ url_for('post_detail', post_id=ch0['items'][0].id) }}">{{ ch0['items'][0].text }}<small>{{ ch0['items'][0].sub }}</small></a>
+      {% else %}
+      <a class="now" data-now href="{{ url_for('post_write') }}">{{ ch0.empty }}</a>
+      {% endif %}
+      <div class="ctrl"><button type="button" data-act="prev" aria-label="이전 항목">◀</button><button type="button" data-act="next" aria-label="다음 항목">▶</button><button type="button" data-act="play">❚❚ 정지</button></div>
     </div>
   </div>
+  {# tojson은 <, >, & 를 이스케이프해서 글 제목에 </script>가 있어도 태그가 끝나지 않는다 #}
+  <script type="application/json" id="radio-data">{{ radio | tojson }}</script>
+  <script src="{{ url_for('static', filename='radio.js') }}" defer></script>
 
   {% if stats.hot %}
   <div class="card w"><h2>답변 많은 질문</h2>

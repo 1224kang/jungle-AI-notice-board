@@ -182,6 +182,17 @@ textarea{resize:vertical;line-height:1.6}
 .dial .needle{transition:transform .6s ease}
 .idle{padding:22px 18px;color:#B9B0C6;font-size:14px;margin:0}
 .idle b{color:var(--gold2)}
+/* Day 4: 글쓰기 화면 비슷한 글 */
+.similar{margin-top:10px;padding:12px 16px;background:var(--soft);border:var(--bw) dashed var(--line);border-radius:10px;animation:in var(--t) ease-out}
+.similar .hd{display:flex;justify-content:space-between;gap:8px;font:600 12px var(--f-mono);letter-spacing:.04em;color:var(--mute)}
+.similar ul{list-style:none;margin:8px 0 0;padding:0}
+.similar li{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px dashed var(--line)}
+.similar li:first-child{border-top:0}
+.similar a{flex:1;min-width:0;font-size:14px;font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.similar a:hover{text-decoration:underline}
+.similar .sc{font:12px var(--f-mono);color:var(--faint)}
+.similar .none,.similar .err{margin:0;font-size:13px;color:var(--mute)}
+.similar.loading .hd{animation:blink 1.2s infinite}
 @keyframes in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 @keyframes stamp{from{transform:rotate(-1.5deg) scale(1.12);opacity:0}to{transform:rotate(-1.5deg) scale(1);opacity:.92}}
 @keyframes blink{50%{opacity:.2}}
@@ -250,3 +261,54 @@ textarea{resize:vertical;line-height:1.6}
 .refs a:hover{text-decoration:underline}
 .refs .sc{font:12px var(--f-mono);color:var(--mute)}
 @media (max-width:600px){.msg{max-width:100%}}
+
+/* ===== Day 5: Agent 콘솔(글쓰기 AI로 점검) — 시안(mockups/index.html) 규칙 그대로 ===== */
+.log{list-style:none;margin:0;padding:6px 18px;font:13px/1.5 var(--f-mono)}
+.log li{display:grid;grid-template-columns:24px minmax(0,1fr) 52px;gap:10px;padding:9px 0;border-bottom:1px dashed #33384f;animation:in var(--t) ease-out}
+.log li:last-child{border-bottom:0}
+.log .n{color:#77708a}
+.log .k i{font-style:normal;color:#7FD1BE}
+.log .a{color:#A9A2B8;word-break:break-all}
+.log .d{display:block;color:#B9B0C6;font-family:var(--f-body);font-size:13px;margin-top:2px}
+.log .s{text-align:right;font-weight:600;font-size:11px;letter-spacing:.06em}
+.log .ok .s{color:#7FD1BE}
+.log .run .s{color:var(--gold2)}
+.log .run .d{animation:blink 1.2s infinite}
+.log .fail .s,.log .fail .d{color:#FF9B8A}
+.log .skip .s,.log .skip .d{color:#C9A86A}
+.c-err{margin:6px 18px 18px;color:#FF9B8A;font-size:14px}
+.receipt{margin:6px 14px 16px;padding:18px 16px;background:var(--card);color:var(--ink);border-radius:8px;display:grid;gap:18px;animation:in var(--t) ease-out}
+.verdict{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.stamp{display:inline-block;padding:8px 14px;border:3px solid currentColor;border-radius:4px;font:800 19px/1 var(--f-body);letter-spacing:.08em;transform:rotate(-1.5deg);color:var(--crimson);box-shadow:inset 0 0 0 2px var(--card),inset 0 0 0 3.5px currentColor;opacity:.92;animation:stamp .15s ease-out}
+.stamp.similar{color:var(--orange)}
+.stamp.clear{color:var(--green)}
+.verdict p{margin:0;flex:1 1 180px;font-size:14px}
+.sec-t{font-size:12px;font-weight:800;color:var(--mute);margin:0 0 8px}
+.advice{padding:14px;border-radius:10px;background:var(--soft)}
+.advice p{margin:0;font-size:14px}
+.sug{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;font-size:14px}
+.apply{flex:none;min-height:32px;padding:0 12px;border:var(--bw) solid var(--crimson);border-radius:var(--pill);background:transparent;font-size:12px;font-weight:700;color:var(--crimson);cursor:pointer;white-space:nowrap;transition:all var(--t)}
+.apply:hover{background:#fbe6e2}
+.apply.done{color:#fff;background:var(--green);border-color:var(--green)}
+.tagsug{display:flex;gap:6px;flex-wrap:wrap}
+.tagsug button{min-height:32px;padding:0 12px;border:var(--bw) dashed var(--faint);border-radius:var(--pill);background:transparent;font-size:13px;font-weight:600;color:var(--mute);cursor:pointer;transition:all var(--t)}
+.tagsug button.on{border-style:solid;border-color:var(--crimson);color:var(--crimson);background:#fff}
+.ref{display:block;padding:10px 12px;border:var(--bw) solid var(--line);border-radius:10px;text-decoration:none;margin-bottom:8px;background:#fff;transition:border-color var(--t)}
+.ref:hover{border-color:var(--gold)}
+.ref .meta{display:block;margin-top:2px;font-size:13px;color:var(--mute)}
+.used{display:flex;gap:6px;flex-wrap:wrap}
+.used span{font:12px var(--f-mono);padding:2px 10px;border-radius:var(--pill);background:var(--navy);color:#E9DEC7}
+.used span.f{background:var(--crimson);color:#fff}
+.none-t{margin:0;font-size:13px;color:var(--mute)}
+
+/* ===== Day 5: AI 도우미(통합) — 요청 유형 칩, 처리 과정 ===== */
+.intent{display:inline-block;margin-left:6px;padding:0 8px;border-radius:var(--pill);background:var(--navy);color:var(--gold2);font:600 11px/1.8 var(--f-mono);letter-spacing:.04em}
+.steps{list-style:none;margin:0;padding:0;font:12px/1.5 var(--f-mono)}
+.steps li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px dashed var(--line)}
+.steps li:last-child{border-bottom:0}
+.steps .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steps .s{flex:none;font-weight:700}
+.steps .ok .s{color:var(--green)}
+.steps .fail .s{color:var(--crimson)}
+.steps .skip .s{color:var(--orange)}
+.steps .why{display:block;color:var(--mute);font-family:var(--f-body);white-space:normal}

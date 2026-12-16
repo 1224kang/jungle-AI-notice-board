@@ -7,6 +7,7 @@ import pytest
 import db
 import rag
 from llm import LLMError
+from seed_data import SEED_POSTS
 
 
 # ---------- 문서 만들기 ----------
@@ -47,12 +48,56 @@ def test_chunks_respect_size_and_cover_text():
     assert all(c.endswith("입니다.") for c in chunks)
 
 
-def test_second_chunk_repeats_title():
-    post = {"title": "긴 글", "body": "가" * 700, "tags": [], "comments": []}
+def test_chunk_post_is_structure_based():
+    """본문 조각 1개 + 댓글마다 조각 1개. 조각마다 제목 줄이 맨 앞에 있다."""
+    post = {"title": "fork 질문", "body": "두 번 찍혀요", "tags": ["os"],
+            "comments": [{"author": "코치K", "body": "stdout 버퍼가 fork 때 같이 복사돼서 그래요."},
+                         {"author": "노을", "body": "fork 전에 fflush(stdout) 하면 한 번만 나와요."}]}
     chunks = rag.chunk_post(post)
-    assert len(chunks) >= 3
-    assert chunks[0].startswith("제목: 긴 글")
-    assert all(c.startswith("제목: 긴 글\n(이어서) ") for c in chunks[1:])
+    assert [c["kind"] for c in chunks] == ["post", "comment", "comment"]
+    assert chunks[0]["text"] == "제목: fork 질문\n태그: os\n본문: 두 번 찍혀요"
+    assert chunks[1]["text"] == "제목: fork 질문\n댓글:\n- 코치K: stdout 버퍼가 fork 때 같이 복사돼서 그래요."
+    assert all(c["text"].startswith("제목: fork 질문\n") for c in chunks)
+
+
+def test_long_body_is_not_cut_until_max_chars():
+    body = "가" * 1500  # 예전(300자)이면 여러 조각, 지금은 2000자 아래라 한 조각
+    chunks = rag.chunk_post({"title": "긴 글", "body": body, "tags": [], "comments": []})
+    assert len(chunks) == 1 and chunks[0]["text"].endswith(body)
+
+
+def test_chunk_over_max_chars_is_split_and_repeats_title():
+    chunks = rag.chunk_post({"title": "아주 긴 글", "body": "가" * 4500, "tags": [], "comments": []})
+    assert len(chunks) >= 3 and all(c["kind"] == "post" for c in chunks)
+    assert all(len(c["text"]) <= rag.MAX_CHUNK_CHARS + 30 for c in chunks)  # 30 = 이어 붙인 제목 줄
+    assert chunks[0]["text"].startswith("제목: 아주 긴 글\n")
+    assert all(c["text"].startswith("제목: 아주 긴 글\n(이어서) ") for c in chunks[1:])
+
+
+def _c(body):
+    return {"author": "a", "body": body}
+
+
+LONG_A = "앞 블록이 free면 합쳐서 제자리에서 늘려요"   # 20자 이상
+LONG_B = "마지막 블록이면 sbrk로 필요한 만큼만 늘려요"
+
+
+def test_short_comment_joins_previous_group():
+    groups = rag.group_comments([_c(LONG_A), _c("감사합니다"), _c(LONG_B)])
+    assert [[c["body"] for c in g] for g in groups] == [[LONG_A, "감사합니다"], [LONG_B]]
+
+
+def test_leading_short_comment_joins_next_group():
+    groups = rag.group_comments([_c("저도 궁금해요"), _c(LONG_A), _c("오 좋네요")])
+    assert [[c["body"] for c in g] for g in groups] == [["저도 궁금해요", LONG_A, "오 좋네요"]]
+
+
+def test_only_short_comments():
+    assert rag.group_comments([_c("감사합니다"), _c("저도요")]) == []  # 합쳐도 20자 미만 → 조각 없음
+    many = [_c("저도 같은 문제가 있어요"), _c("혹시 해결하셨으면 알려주세요")]  # 각각 20자 미만, 합치면 이상 → 한 조각
+    assert len(rag.group_comments(many)) == 1
+    chunks = rag.chunk_post({"title": "t", "body": "b", "tags": [], "comments": [_c("감사합니다")]})
+    assert [c["kind"] for c in chunks] == ["post"]
 
 
 # ---------- 색인 ----------
@@ -62,16 +107,17 @@ def test_sync_index_embeds_only_changed_posts(app, fake_llm):
         conn = db.get_db()
 
         first = rag.sync_index(conn)
-        assert first["embedded_posts"] == 32 and first["removed_posts"] == 0
-        assert len(fake_llm.embed_calls) == 1  # 전부 모아서 한 번에 보냈다
+        assert first["embedded_posts"] == len(SEED_POSTS) and first["removed_posts"] == 0
+        calls = len(fake_llm.embed_calls)
+        assert all(len(c) <= rag.llm.EMBED_BATCH_SIZE for c in fake_llm.embed_calls)  # 묶음 크기 이하로 모아서 보냈다
         items = rag.load_index(conn)
         assert len(items) == first["embedded_chunks"]
-        assert {i["post_id"] for i in items} == set(range(1, 33))
+        assert {i["post_id"] for i in items} == set(range(1, len(SEED_POSTS) + 1))
         assert isinstance(items[0]["vector"], list)
 
         # 아무것도 안 바뀌면 다시 임베딩하지 않는다
         assert rag.sync_index(conn)["embedded_posts"] == 0
-        assert len(fake_llm.embed_calls) == 1
+        assert len(fake_llm.embed_calls) == calls
 
         # 댓글이 달린 글 하나만 다시 임베딩
         db.create_comment(5, "테스터", "새 댓글")
@@ -83,6 +129,26 @@ def test_sync_index_embeds_only_changed_posts(app, fake_llm):
             conn.execute("DELETE FROM posts WHERE id = 32")
         assert rag.sync_index(conn)["removed_posts"] == 1
         assert all(i["post_id"] != 32 for i in rag.load_index(conn))
+
+
+def test_sync_index_resumes_after_rate_limit(app, fake_llm, monkeypatch):
+    with app.app_context():
+        conn = db.get_db()
+        ok = rag.llm.embed
+
+        def fail_second(texts, task_type="RETRIEVAL_DOCUMENT"):
+            if fake_llm.embed_calls:
+                raise LLMError("rate_limit", "한도")
+            return ok(texts, task_type)
+
+        monkeypatch.setattr(rag.llm, "embed", fail_second)
+        with pytest.raises(LLMError):
+            rag.sync_index(conn)
+        saved = len({i["post_id"] for i in rag.load_index(conn)})
+        assert 0 < saved < len(SEED_POSTS)  # 첫 묶음은 저장됐다
+
+        monkeypatch.setattr(rag.llm, "embed", ok)
+        assert rag.sync_index(conn)["embedded_posts"] == len(SEED_POSTS) - saved  # 남은 글만
 
 
 def test_sync_index_keeps_old_index_when_embed_fails(app, fake_llm, monkeypatch):
@@ -109,7 +175,8 @@ def test_sync_index_keeps_old_index_when_embed_fails(app, fake_llm, monkeypatch)
 def test_rewrite_finds_transliterated_term(app, fake_llm):
     fake_llm.rewrite = "레이지로드 lazy load 페이지 폴트"
     with app.app_context():
-        result = rag.retrieve(db.get_db(), "레이지로드가 뭐야", k=4)
+        # k=6: 구조 기반 청킹 뒤로 글 하나가 조각 여러 개(본문 + 댓글들)라, #12의 조각들이 상위 자리를 여럿 차지한다.
+        result = rag.retrieve(db.get_db(), "레이지로드가 뭐야", k=6)
     assert result["queries"] == ["레이지로드가 뭐야", "레이지로드 lazy load 페이지 폴트"]
     # 원래 질문만으로는 lazy load 글이 0점이었다. 재작성 덕분에 상위에 올라오고 문턱도 넘는다.
     assert {12, 31} <= {h["post_id"] for h in result["hits"]}
@@ -194,3 +261,32 @@ def test_assistant_page_renders(app):
     res = app.test_client().get("/assistant")
     assert res.status_code == 200
     assert "AI 도우미" in res.get_data(as_text=True)
+
+
+# ---------- 쓰임별 조각 선택 ----------
+
+def test_index_has_kinds_and_nearest_uses_post_chunks_only(app, fake_llm):
+    with app.app_context():
+        conn = db.get_db()
+        rag.sync_index(conn)
+        kinds = {i["kind"] for i in rag.load_index(conn)}
+        assert kinds == {"post", "comment"}
+        posts_only = rag.load_index(conn, kinds=("post",))
+        assert len(posts_only) == len(SEED_POSTS) and all(i["chunk_index"] == 0 for i in posts_only)
+
+        # #9의 "버퍼"는 댓글에만 있다. 질문 답변 검색(retrieve)은 댓글 조각으로 찾고,
+        # 비슷한 글(nearest_posts)은 본문 조각만 보므로 "버퍼"만으로는 점수가 안 붙는다.
+        hits = rag.search(conn, "버퍼", k=3)
+        assert any(h["post_id"] == 9 and h["kind"] == "comment" for h in hits)
+        assert all(n["score"] == 0 for n in rag.nearest_posts(conn, "버퍼") if n["post_id"] == 9)
+
+
+def test_old_table_without_kind_is_rebuilt(app, fake_llm):
+    with app.app_context():
+        conn = db.get_db()
+        with conn:  # 예전 스키마(kind 없음)로 만들어 둔 색인
+            conn.execute("CREATE TABLE rag_chunks (id INTEGER PRIMARY KEY, post_id INTEGER, chunk_index INTEGER,"
+                         " doc_hash TEXT, title TEXT, text TEXT, embedding TEXT)")
+            conn.execute("INSERT INTO rag_chunks VALUES (1, 9, 0, 'x', 't', 'old', '[0]')")
+        assert rag.sync_index(conn)["embedded_posts"] == len(SEED_POSTS)  # 지우고 전부 새로 임베딩
+        assert all("kind" in i for i in rag.load_index(conn))

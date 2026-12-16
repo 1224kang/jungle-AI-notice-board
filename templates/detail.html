@@ -17,11 +17,12 @@
         </div>
       </article>
 
-      {# AI 요약(summarize_thread)은 Day 4~5에서 연결 #}
+      {# AI 요약: POST /api/posts/<id>/summary → summary.summarize_post (MCP summarize_thread와 같은 함수·캐시) #}
       <div class="sum-bar">
-        <button class="btn main" type="button" disabled title="다음 단계에서 연결돼">AI 요약</button>
-        <span class="meta">본문과 답변을 세 줄로 정리하는 기능은 준비 중이야</span>
+        <button class="btn main" type="button" id="sum-btn">AI 요약</button>
+        <span class="meta">본문과 답변을 세 줄로 정리해 줘</span>
       </div>
+      <div id="sum-out" aria-live="polite"></div>
 
       <section class="comments" aria-labelledby="c-h">
         <h2 id="c-h">답변 <span id="c-count">{{ post.comments | length }}</span></h2>

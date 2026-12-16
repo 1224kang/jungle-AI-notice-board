@@ -70,3 +70,27 @@ def fake_llm(monkeypatch):
 @pytest.fixture
 def app(tmp_path):
     return create_app(database=str(tmp_path / "test.db"))
+
+
+# ---------- Day 4 MCP 서버용 ----------
+
+@pytest.fixture
+def mcp_db(tmp_path, monkeypatch):
+    """MCP 서버가 임시 DB(seed 글)를 쓰게 한다. 진짜 forum.db는 건드리지 않는다."""
+    import mcp_server
+    path = str(tmp_path / "mcp.db")
+    monkeypatch.setattr(mcp_server, "DATABASE", path)
+    return path
+
+
+# ---------- Day 5 Agent용 ----------
+
+@pytest.fixture(autouse=True)
+def restore_mcp_database(monkeypatch):
+    """create_app()이 mcp_server.DATABASE를 앱 DB로 바꾸므로, 테스트가 끝나면 원래 값으로 되돌린다.
+
+    monkeypatch.setattr는 "지금 값"을 기억했다가 테스트 끝에 복원한다. 같은 값으로 setattr해 두면
+    그 사이에 누가 바꿔도(create_app) 끝나면 원래대로 돌아온다. 테스트끼리 DB 경로가 새지 않게.
+    """
+    import mcp_server
+    monkeypatch.setattr(mcp_server, "DATABASE", mcp_server.DATABASE)

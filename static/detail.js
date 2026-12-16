@@ -52,3 +52,53 @@ function appendComment(c) {
 function formatDate(s) {
   return s.slice(0, 16).replaceAll("-", ".");
 }
+
+// ---------- AI 요약 ----------
+// 흐름: 버튼 → POST /api/posts/<id>/summary → "질문: …\n답변: …\n남은 문제: …" 세 줄을 쪽지(slip) 모양으로 보여 준다.
+// 서버가 글 지문(제목·본문·태그·댓글)으로 캐시하므로, 글이 그대로면 Gemini를 다시 부르지 않고 저장된 요약이 온다.
+// 답변을 새로 달면 지문이 바뀌어 다음 요약은 새로 만든다.
+const sumButton = document.getElementById("sum-btn");
+const sumOut = document.getElementById("sum-out");
+
+sumButton.addEventListener("click", async () => {
+  sumButton.disabled = true;
+  sumButton.textContent = "요약 중…";
+  sumOut.innerHTML = "";
+  const loading = document.createElement("div");
+  loading.className = "slip loading";
+  loading.textContent = `// summarize_thread(post_id=${form.dataset.postId}) 요약 중…`;
+  sumOut.append(loading);
+  try {
+    const res = await postJSON(`/api/posts/${form.dataset.postId}/summary`, {});
+    renderSummary(res);
+    sumButton.textContent = "다시 요약";
+  } catch (err) {
+    loading.classList.remove("loading");
+    loading.textContent = err.message;
+    sumButton.textContent = "AI 요약";
+  } finally {
+    sumButton.disabled = false;
+  }
+});
+
+// 모델 출력이라 textContent로만 넣는다(XSS 방지). 줄마다 li 하나.
+function renderSummary(res) {
+  const slip = document.createElement("div");
+  slip.className = "slip";
+  const hd = document.createElement("div");
+  hd.className = "hd";
+  const left = document.createElement("span");
+  left.textContent = "// AI 요약";
+  const right = document.createElement("span");
+  right.textContent = `답변 ${res.comment_count}개 기준${res.cached ? " · 저장된 요약" : ""}`;
+  hd.append(left, right);
+  const ul = document.createElement("ul");
+  for (const line of res.summary.split("\n")) {
+    if (!line.trim()) continue;
+    const li = document.createElement("li");
+    li.textContent = line.trim();
+    ul.append(li);
+  }
+  slip.append(hd, ul);
+  sumOut.replaceChildren(slip);
+}
