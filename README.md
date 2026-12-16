@@ -40,11 +40,11 @@
 
 ## 웹 화면
 
-| 화면 | 주소 | 할 수 있는 일 |
+| 화면 | 주소 | 캡쳐 |
 | --- | --- | --- |
-| 게시판 | [`/`](http://127.0.0.1:8000/) | 글 목록·태그 필터·검색, 글과 댓글 보기, 글쓰기. 글쓰기 창의 **AI로 점검**이 중복 여부·작성 제안·제목·태그를 돌려줌 |
-| AI 도우미 | [`/assistant`](http://127.0.0.1:8000/assistant) | 질문을 입력하면 RAG로 답변과 **참고 게시글**을 함께 보여 줌. 근거가 없으면 답하지 않음 |
-| AI 에이전트 | [`/agent`](http://127.0.0.1:8000/agent) | 자유 요청(글 찾기, 댓글 정리, 논쟁 중인 글 찾기 등)을 처리하고 **실행 과정**에 사용한 도구와 인자를 표시 |
+| 게시판 | [`/`](http://127.0.0.1:8000/) | <img width="942" height="463" alt="image" src="https://github.com/user-attachments/assets/ab53a204-be87-47b3-80d9-fe5550b33b78" />|
+| AI 도우미 | [`/assistant`](http://127.0.0.1:8000/assistant) | <img width="451" height="328" alt="image" src="https://github.com/user-attachments/assets/96e75e3b-18ca-42cc-995b-0c8e70b9dfec" />|
+| AI 에이전트 | [`/agent`](http://127.0.0.1:8000/agent) | <img width="522" height="406" alt="image" src="https://github.com/user-attachments/assets/0c7834c8-7162-42ac-8ff3-9af84049da12" />|
 
 <br/>
 
@@ -66,7 +66,7 @@ flowchart LR
 
 <a id="step1"></a>
 
-### ① 초안 입력 
+## ① 초안 입력 
 
 ![글쓰기 창에 초안을 입력한 화면](docs/review-ui/01-draft.png)
 
@@ -86,7 +86,7 @@ flowchart LR
 
 <br/><br/>
 
-### ② ‘AI로 점검’ 
+## ② ‘AI로 점검’ 
 
 **AI로 점검**을 누르면 `POST /api/agent/review`가 [Agent](app/agent/agent.py)를 실행.
 1. **유사 게시글 검색** · `detect_duplicate`, `search_posts`로 비슷한 글을 찾습니다. → 1라운드
@@ -153,6 +153,8 @@ b. 못 찾았을 때 질문을 다시 쓸지
 | 검색 | [search.py](app/rag/search.py) · [rewrite.py](app/rag/rewrite.py) | 질문 벡터와 내적, 0.55 미만 제외, 글당 근거 수 제한. 결과가 없으면 질문 재작성 1회 |
 | 답변 | [generate.py](app/rag/generate.py) · [rag_service.py](app/services/rag_service.py) | 근거만으로 답변 생성. `answerable`이 거짓이거나 출처가 검색 결과에 없으면 답하지 않음 |
 
+---
+
 ### RAG 개선 사항
 
 | 문제 | 바꾼 것 | 결과 |
@@ -163,22 +165,12 @@ b. 못 찾았을 때 질문을 다시 쓸지
 
 <a id="eval"></a>
 
-<br/>
-
 #### RAG의 검색(Retrieval) 단계를 개선
 
 `search_posts`는 먼저 질문 그대로 검색. 유사도 0.55 이상인 글이 있으면 그대로 끝나고, 없을 때만 Gemini로 질문을 한 번 바꿔 다시 검색.
 <img width="674" height="322" alt="image" src="https://github.com/user-attachments/assets/4aea5a17-356d-4ee7-8d6c-5e2ac2bf9a10" />
 
 ‘레이지로드’와 ‘lazy loading’은 같은 뜻이지만 원문 검색으로는 찾지 못했습니다. Gemini로 원문 검색, 항상 재작성, 실패 시 재작성을 비교했습니다. **기술 용어를 확장하면 놓친 글을 찾을 수 있지만, 이미 답이 있는 질문까지 기다리게 됩니다.**
-
-
-| --- | ---: | ---: | ---: |
-| TCP 연결은 왜 세 번 확인해? | 3/3 | 3/3 | **3/3** |
-| 레이지로드가 뭐야? | 0/3 | 2/3 | **2/3** |
-| 점심 메뉴 추천해줘 | 전부 보류 | 전부 보류 | 전부 보류 |
-| **재작성 시도** | 0회 | 9회 | **6회** |
-
 위 표는 정답 구절을 검색한 횟수입니다. 레이지로드는 두 재작성 방식 모두 2번 찾았지만, 유효한 출처와 함께 답변한 횟수는 각각 **1번**이었습니다.
 
 **결정** · [조건부 재작성](app/rag/rewrite.py)을 채택. 정답이 있는 두 질문에서 근거를 찾은 횟수는 항상 재작성할 때와 같은 **6회 중 5회**. 원문 검색이 실패하면 두 번 순차 검색하므로 더 오래 걸릴 수 있습니다.
