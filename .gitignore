@@ -1,2 +1,4 @@
 .vscode
 .env
+# 에이전트 실행 로그 (app/agent/log.py)
+logs/

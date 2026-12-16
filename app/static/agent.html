@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#19352d">
+  <title>AI 에이전트 · 정글 게시판</title>
+  <link rel="stylesheet" href="/static/styles.css?v=agent">
+  <script src="/static/agent.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#agent">AI 에이전트 바로가기</a>
+  <div class="layout">
+    <aside class="sidebar" aria-label="게시판 탐색">
+      <a class="brand navigation-button" href="/">
+        <span class="brand-mark" aria-hidden="true">J</span>
+        <span>정글 게시판</span>
+      </a>
+      <nav class="navigation" aria-label="화면 이동">
+        <a class="navigation-button" href="/">전체 게시글</a>
+        <a class="navigation-button" href="/assistant">AI 도우미</a>
+        <a class="navigation-button" href="/agent" aria-current="page">AI 에이전트</a>
+      </nav>
+    </aside>
+    <main class="workspace" id="agent" tabindex="-1">
+      <div class="workspace-inner assistant-workspace">
+        <header>
+          <h1>AI 에이전트</h1>
+          <p>요청을 보고 필요한 도구를 골라 여러 단계로 처리해요. 글 찾기, 중복 확인, 제목·태그 추천, 댓글 정리, 댓글 점검을 할 수 있어요.</p>
+        </header>
+        <form class="form assistant-form" id="agent-form">
+          <label>요청
+            <textarea id="agent-message" name="message" required maxlength="1000" rows="3" placeholder="예: 요즘 댓글에서 논쟁이 심한 게 있는지 봐줘"></textarea>
+          </label>
+          <div class="agent-examples" aria-label="예시 요청">
+            <button class="agent-example" type="button">프로세스와 스레드 차이를 설명한 글을 찾아줘</button>
+            <button class="agent-example" type="button">DP 점화식 세우는 법이 궁금한데 새 글로 올려도 될까?</button>
+            <button class="agent-example" type="button">해시 충돌 정리 글을 쓰려는데 제목이랑 태그 추천해줘</button>
+            <button class="agent-example" type="button">RAG 검색이 엉뚱하게 나올 때 확인한 글 댓글 정리해줘</button>
+            <button class="agent-example" type="button">요즘 댓글에서 논쟁이 심한 게 있는지 봐줘</button>
+          </div>
+          <p class="form-message" id="agent-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button class="button button-primary" type="submit">요청하기</button>
+          </div>
+        </form>
+        <section class="assistant-card" aria-labelledby="agent-answer-heading">
+          <h2 id="agent-answer-heading">답변</h2>
+          <p id="agent-answer" role="status" aria-atomic="true">요청을 입력하면 여기에 답변이 표시됩니다.</p>
+        </section>
+        <section class="assistant-card" aria-labelledby="agent-steps-heading">
+          <h2 id="agent-steps-heading">실행 과정</h2>
+          <p id="agent-type" hidden></p>
+          <p id="agent-no-steps">에이전트가 고른 도구와 실행 결과가 여기에 표시됩니다.</p>
+          <ol id="agent-steps"></ol>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#19352d">
   <title>정글 게시판</title>
-  <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/board.js" defer></script>
+  <link rel="stylesheet" href="/static/styles.css?v=agent">
+  <script src="/static/board.js?v=agent" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#board">게시글 바로가기</a>
@@ -22,6 +22,7 @@
           전체 게시글
         </button>
         <a class="navigation-button" href="/assistant">AI 도우미</a>
+        <a class="navigation-button" href="/agent">AI 에이전트</a>
       </nav>
       <section class="tag-navigation" aria-labelledby="tag-heading">
         <h2 id="tag-heading">태그</h2>
@@ -64,7 +65,7 @@
     </main>
   </div>
 
-  <dialog class="panel" id="compose-dialog" aria-labelledby="compose-heading">
+  <dialog class="panel panel-compose" id="compose-dialog" aria-labelledby="compose-heading">
     <header class="panel-header">
       <h2 id="compose-heading">글 쓰기</h2>
       <button class="close-button" type="button" data-close aria-label="글쓰기 닫기">×</button>
@@ -76,7 +77,39 @@
       <label>태그 <input name="tags" placeholder="예: 공지, 스터디" aria-describedby="tag-hint"></label>
       <p class="field-hint" id="tag-hint">쉼표로 태그를 구분해요. 새 태그도 입력할 수 있어요.</p>
       <p class="form-message" id="compose-message" role="alert" hidden></p>
+      <section class="review" id="review" aria-labelledby="review-heading" hidden>
+        <h3 id="review-heading">AI 점검 결과</h3>
+        <p class="review-status" id="review-status" role="status" aria-atomic="true"></p>
+        <div id="review-content" hidden>
+          <div class="review-block">
+            <h4>중복 가능성 <span class="review-level" id="review-level"></span></h4>
+            <p id="review-duplicate"></p>
+          </div>
+          <div class="review-block">
+            <h4>제안</h4>
+            <p id="review-recommendation"></p>
+          </div>
+          <div class="review-block">
+            <h4>관련 게시글</h4>
+            <p class="review-empty" id="review-no-related">관련 게시글이 없어요.</p>
+            <ul class="review-related" id="review-related"></ul>
+          </div>
+          <div class="review-block">
+            <h4>추천 제목 <small>누르면 제목에 넣어요</small></h4>
+            <div class="review-choices" id="review-titles"></div>
+          </div>
+          <div class="review-block">
+            <h4>추천 태그 <small>누르면 태그에 더해요</small></h4>
+            <div class="review-choices" id="review-tags"></div>
+          </div>
+          <div class="review-block">
+            <h4>요약과 사용한 도구</h4>
+            <p class="review-summary" id="review-summary"></p>
+          </div>
+        </div>
+      </section>
       <footer class="form-actions">
+        <button class="button button-outline review-button" type="button" id="review-button">AI로 점검</button>
         <button class="button button-outline" type="button" data-close>취소</button>
         <button class="button button-primary" type="submit">게시하기</button>
       </footer>

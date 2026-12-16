@@ -194,6 +194,7 @@ function setMessage(node, message = "") {
 
 function openCompose() {
   setMessage(composeMessage);
+  resetReview();
   composeDialog.showModal();
 }
 
@@ -285,6 +286,7 @@ composeForm.addEventListener("submit", async (event) => {
       body: { title, author, body, tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean) },
     });
     composeForm.reset();
+    resetReview();
     composeDialog.close();
     clearFilters();
     await loadPosts();
@@ -294,6 +296,129 @@ composeForm.addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+// 통합 시나리오: 글 쓰기 화면의 "AI로 점검"
+//   초안을 /api/agent/review로 보내면 에이전트가 유사 글 검색 → 상세 조회 → 태그 확인을 하고
+//   중복 가능성, 새 글/댓글 제안, 관련 글, 추천 제목·태그를 돌려줘요. 사용자는 골라 넣고 "게시하기"로 저장해요.
+const review = document.querySelector("#review");
+const reviewStatus = document.querySelector("#review-status");
+const reviewContent = document.querySelector("#review-content");
+const reviewButton = document.querySelector("#review-button");
+const LEVEL_LABELS = { high: "높음", medium: "보통", low: "낮음" };
+let reviewRequest = null;
+
+function resetReview() {
+  reviewRequest?.abort();
+  reviewRequest = null;
+  review.hidden = true;
+  reviewContent.hidden = true;
+  reviewButton.disabled = false;
+}
+
+function postLink(id, title) {
+  const link = element("a", `#${id} ${title}`);
+  link.href = `/?post=${encodeURIComponent(id)}`;
+  link.target = "_blank";  // 새 탭: 작성 중인 초안이 사라지지 않게
+  link.rel = "noopener";
+  return link;
+}
+
+function currentTags() {
+  return composeForm.elements.tags.value.split(",").map((tag) => tag.trim()).filter(Boolean);
+}
+
+function renderReview(result) {
+  const level = document.querySelector("#review-level");
+  level.textContent = LEVEL_LABELS[result.duplicate_level] ?? result.duplicate_level;
+  level.className = `review-level review-level-${result.duplicate_level}`;
+  document.querySelector("#review-duplicate").textContent = result.duplicate_reason;
+
+  const recommendation = document.querySelector("#review-recommendation");
+  const rec = result.recommendation;
+  recommendation.replaceChildren();
+  if (rec.action === "comment" && rec.target_post_id) {
+    recommendation.append("새 글 대신 기존 글 ", postLink(rec.target_post_id, rec.target_title), "에 댓글로 묻는 걸 추천해요. ");
+  } else {
+    recommendation.append("새 글로 올리는 걸 추천해요. ");
+  }
+  recommendation.append(rec.reason);
+
+  const related = document.querySelector("#review-related");
+  related.replaceChildren();
+  document.querySelector("#review-no-related").hidden = result.related_posts.length > 0;
+  for (const post of result.related_posts) {
+    const item = document.createElement("li");
+    item.append(postLink(post.id, post.title), element("span", post.reason));
+    related.append(item);
+  }
+
+  const titles = document.querySelector("#review-titles");
+  titles.replaceChildren();
+  for (const title of result.improved_titles) {
+    const button = element("button", title, "review-choice");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      composeForm.elements.title.value = title;
+      for (const other of titles.children) other.setAttribute("aria-pressed", String(other === button));
+    });
+    titles.append(button);
+  }
+
+  const tags = document.querySelector("#review-tags");
+  tags.replaceChildren();
+  for (const tag of result.tags) {
+    const button = element("button", `#${tag}`, "review-choice");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(currentTags().includes(tag)));
+    button.addEventListener("click", () => {
+      const now = currentTags();
+      const next = now.includes(tag) ? now.filter((t) => t !== tag) : [...now, tag];
+      composeForm.elements.tags.value = next.join(", ");
+      button.setAttribute("aria-pressed", String(next.includes(tag)));
+    });
+    tags.append(button);
+  }
+
+  document.querySelector("#review-summary").textContent = result.summary;
+}
+
+reviewButton.addEventListener("click", async () => {
+  const { title, body } = trimmedFields(composeForm, ["title", "body"]);
+  if (!body) {
+    setMessage(composeMessage, "점검하려면 내용을 먼저 입력해 주세요.");
+    composeForm.elements.body.focus();
+    return;
+  }
+
+  reviewRequest?.abort();
+  const request = new AbortController();
+  reviewRequest = request;
+  setMessage(composeMessage);
+  reviewButton.disabled = true;
+  review.hidden = false;
+  reviewContent.hidden = true;
+  reviewStatus.textContent = "에이전트가 비슷한 글을 찾고, 관련 글을 읽고, 태그를 확인하고 있어요. 20~40초쯤 걸려요.";
+
+  try {
+    const result = await requestJson("/api/agent/review", {
+      body: { title, body, tags: currentTags() },
+      signal: request.signal,
+    });
+    if (reviewRequest !== request) return;
+    renderReview(result);
+    reviewStatus.textContent = "제안을 참고해 제목과 태그를 고른 뒤 게시하세요.";
+    reviewContent.hidden = false;
+  } catch (error) {
+    if (error.name === "AbortError" || reviewRequest !== request) return;
+    reviewStatus.textContent = `점검하지 못했어요. ${error.message}`;
+  } finally {
+    if (reviewRequest === request) {
+      reviewRequest = null;
+      reviewButton.disabled = false;
+    }
+  }
+});
+composeDialog.addEventListener("close", () => reviewRequest?.abort());
 
 commentForm.addEventListener("submit", async (event) => {
   event.preventDefault();

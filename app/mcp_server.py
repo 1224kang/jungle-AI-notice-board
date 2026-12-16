@@ -15,11 +15,12 @@ from app.rag.embedding.embedding import embed_query, embed_text
 from app.rag.search import TOP_K, search
 from app.rag.store import load_index
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from app.models.models import Posts
-from collections import Counter 
+from app.models.models import Comments, Posts
+from collections import Counter
+from datetime import datetime, timedelta
 
 mcp = MCPServer(
     name="jungle-board-mcp",
@@ -162,6 +163,131 @@ def suggest_tags(title:str, body: str) -> str:
     lines.append("")
     lines.append("새 태그를 만들기보다 위 태그나 게시판의 기존 태그 중에서 고르세요.")
     return "\n".join(lines)
+
+
+# ──────────────────────────────────────────────
+# Agent용 댓글 도구 두 개
+# ──────────────────────────────────────────────
+# 요약이나 논쟁 판단은 하지 않아요. DB에서 읽어 글로 돌려주기만 하고, 판단은 이 결과를 받은 LLM이 해요.
+#
+#   get_post_comments(33)  글 번호를 알 때. comment_summary, moderation이 써요
+#   get_active_posts()     글 번호를 모를 때. 최근 댓글이 많은 글 몇 개를 댓글까지 한 번에 돌려줘요.
+#                          moderation이 글마다 get_post_comments를 따로 부르면 루프 바퀴와
+#                          도구 호출 제한(MAX_CALLS_PER_TOOL)에 걸려서, 한 번에 읽게 만들었어요.
+#
+# 돌려주는 글 하나의 모양 (format_post_with_comments):
+#   [#33] RAG 검색 결과가 엉뚱하게 나올 때 확인한 순서 (작성자 student07)
+#   태그: RAG, 회고
+#   본문: 어제 하루 종일 RAG 검색이 ...
+#
+#   댓글 3개 (오래된 순):
+#   1. student02 (12-09 23:05): 공통 문구 때문에 ...
+
+# 본문과 댓글 하나를 LLM에게 넘길 때 자르는 길이. 길게 넘기면 Gemini 사용량이 커져요.
+POST_BODY_LIMIT = 500
+COMMENT_LIMIT = 300
+# get_active_posts에서 글 하나당 보여 줄 댓글 수 (최근 것부터). 글 여러 개를 한 번에 넘기니 더 줄여요
+ACTIVE_COMMENTS_PER_POST = 20
+
+
+def format_post_with_comments(post: Posts, max_comments: int | None = None) -> list[str]:
+    """글 하나와 댓글을 줄 목록으로. post.comments와 post.tags가 미리 읽혀 있어야 해요 (selectinload)."""
+    body = " ".join(post.body[:POST_BODY_LIMIT].split())  # 줄바꿈을 공백으로
+    lines = [
+        f"[#{post.id}] {post.title} (작성자 {post.author})",
+        f"태그: {', '.join(tag.name for tag in post.tags) or '없음'}",
+        f"본문: {body}",
+        "",
+    ]
+    # 댓글이 없으면 post.comments는 None이 아니라 []. 에러가 아니라 정상 결과로 돌려줘요
+    if not post.comments:
+        lines.append("댓글이 없어요.")
+        return lines
+
+    comments = sorted(post.comments, key=lambda c: c.created_at)  # 관계에 순서가 없어서 직접 정렬
+    if max_comments is not None and len(comments) > max_comments:
+        lines.append(f"댓글 {len(comments)}개 중 최근 {max_comments}개 (오래된 순):")
+        comments = comments[-max_comments:]
+    else:
+        lines.append(f"댓글 {len(comments)}개 (오래된 순):")
+
+    for number, comment in enumerate(comments, start=1):
+        text = " ".join(comment.body[:COMMENT_LIMIT].split())
+        written = comment.created_at.strftime("%m-%d %H:%M")
+        lines.append(f"{number}. {comment.author} ({written}): {text}")
+    return lines
+
+
+@mcp.tool()
+def get_post_comments(post_id: int) -> str:
+    """게시글 하나의 제목, 본문, 댓글 목록을 작성 시각 순서로 돌려준다.
+
+    특정 게시글의 댓글 흐름을 정리하거나, 댓글에서 논쟁이나 비난이 있는지 점검할 때 호출한다.
+    post_id는 게시글 번호다. 번호를 모르면 먼저 search_posts로 글을 찾아 [#번호]를 확인한다.
+    """
+    with SessionLocal() as db:
+        stmt = (
+            select(Posts)
+            .options(selectinload(Posts.comments), selectinload(Posts.tags))
+            .where(Posts.id == post_id)
+        )
+        post = db.scalar(stmt)  # Posts 하나 또는 None
+
+        if post is None:
+            raise ToolError(f"{post_id}번 게시글이 없어요. search_posts로 글을 먼저 찾아 번호를 확인하세요.")
+
+        return "\n".join(format_post_with_comments(post))
+
+
+@mcp.tool()
+def get_active_posts(days: int = 7, limit: int = 3) -> str:
+    """최근 며칠 동안 댓글이 가장 많이 달린 게시글 몇 개를, 각 글의 댓글과 함께 한 번에 돌려준다.
+
+    운영자가 게시판 전체에서 논쟁이나 비난이 있는 댓글을 점검할 때, 글 번호를 모르면 먼저 호출한다.
+    days는 최근 며칠(1~90, 기본 7), limit은 가져올 글 수(1~5, 기본 3)다.
+    """
+    # LLM이 days=1000, limit=50처럼 크게 넣어도 결과가 너무 길어지지 않게 범위를 묶어요
+    days = min(max(days, 1), 90)
+    limit = min(max(limit, 1), 5)
+    since = datetime.now() - timedelta(days=days)
+
+    with SessionLocal() as db:
+        # ① 최근 days일 안에 달린 댓글 수로 글 순위 매기기
+        #   SELECT post_id, count(*) FROM comments WHERE created_at >= since
+        #   GROUP BY post_id ORDER BY count DESC, post_id LIMIT limit
+        comment_count = func.count(Comments.id).label("comment_count")
+        ranking = db.execute(
+            select(Comments.post_id, comment_count)
+            .where(Comments.created_at >= since)
+            .group_by(Comments.post_id)
+            .order_by(comment_count.desc(), Comments.post_id)
+            .limit(limit)
+        ).all()
+
+        if not ranking:
+            return f"최근 {days}일 동안 댓글이 달린 게시글이 없어요. days를 늘려서 다시 확인해 보세요."
+
+        # ② 그 글들을 댓글과 함께 읽기. in_()은 순서를 지켜 주지 않아서 dict로 받은 뒤 ① 순서대로 꺼내요
+        post_ids = [post_id for post_id, _count in ranking]
+        posts = {
+            post.id: post
+            for post in db.scalars(
+                select(Posts).options(selectinload(Posts.comments), selectinload(Posts.tags)).where(Posts.id.in_(post_ids))
+            )
+        }
+
+        lines = [f"최근 {days}일 동안 댓글이 많이 달린 게시글 {len(ranking)}개:"]
+        for post_id, count in ranking:
+            lines.append("")
+            lines.append(f"── 최근 {days}일 댓글 {count}개 ──")
+            lines.extend(format_post_with_comments(posts[post_id], max_comments=ACTIVE_COMMENTS_PER_POST))
+        return "\n".join(lines)
+
+
+# [확인] 프로젝트 루트에서:
+#   python -c "from app.mcp_server import get_post_comments as g; print(g(33))"     → 글과 댓글 3개
+#   python -c "from app.mcp_server import get_post_comments as g; print(g(9999))"   → ToolError
+#   python -c "from app.mcp_server import get_active_posts as g; print(g())"         → 최근 7일 댓글 많은 글 3개
 
 
 # 맨 아래에 둬야 해요. run()은 서버가 끝날 때까지 안 돌아와서, 위의 도구 정의가 먼저 끝나 있어야 해요.
