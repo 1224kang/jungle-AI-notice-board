@@ -39,6 +39,12 @@ from app.rag.embedding.embedding import BATCH_SIZE, embed_chunks, embedding_inpu
 #   post_to_document 안에서 post.tags, post.comments를 꺼내는데,
 #   미리 읽어 두지 않으면 게시글 35개마다 쿼리가 2번씩 더 나가요 (N+1 문제).
 #   selectinload를 쓰면 "태그 전부", "댓글 전부" 쿼리 2번으로 끝나요.
+#
+# [BG 힌트 1-1] (BackgroundTasks 1단계) 글 하나만 청크로 만들 수 있게 이 함수를 넓혀 보세요.
+#   - 인자에 post_id: int | None = None 을 추가하세요.
+#   - post_id가 None이면 지금처럼 전체, 값이 있으면 query에 .where(Posts.id == post_id)를 붙여요.
+#   - 쿼리는 query = query.where(...)처럼 다시 대입해야 조건이 붙어요. (select는 원본을 바꾸지 않고 새 객체를 돌려줘요)
+#   - 기본값이 None이라서, 이미 이 함수를 부르는 곳(sync_chunk_embeddings)은 고칠 필요가 없어요.
 def load_current_chunks(db: Session) -> list[RagChunk]:
     query = (
         select(Posts)
@@ -110,6 +116,35 @@ def sync_chunk_embeddings(db: Session) -> int:
         db.commit()
 
     return len(todo)
+
+
+# ──────────────────────────────────────────────
+# (BackgroundTasks 1단계) 글 하나만 맞추기
+# ──────────────────────────────────────────────
+# 위 sync_chunk_embeddings는 "전체 게시글 vs 전체 행"을 비교해요.
+# 글 하나가 새로 생기거나 댓글이 달렸을 때는 "그 글의 청크 vs 그 글의 행"만 비교하면 충분해요.
+#
+#   sync_chunk_embeddings(db)          → current: 168개, stored: 168개 비교
+#   sync_post_embeddings(db, 32)       → current: 3개,   stored: 3개 비교
+#
+# [BG 힌트 1-2] 시그니처: def sync_post_embeddings(db: Session, post_id: int) -> int:
+#
+# [BG 힌트 1-3] sync_chunk_embeddings 본문을 그대로 복사해서 시작하세요.
+#   ①(삭제) ②(todo 고르기) ③(배치 임베딩·저장)은 한 글자도 안 바꿔도 돼요.
+#   바꿀 곳은 맨 위 두 줄(current, stored를 만드는 줄)뿐이에요.
+#     - current: load_current_chunks(db, post_id)        ← BG 힌트 1-1에서 넓힌 함수
+#     - stored : select(ChunkEmbeddings)에 .where(ChunkEmbeddings.post_id == post_id)
+#
+# [BG 힌트 1-4] 생각해 볼 것: 없는 post_id(지워진 글)가 들어오면?
+#   current가 {}라서 ①에서 그 글의 행이 전부 지워지고, todo는 비어서 0을 돌려줘요. 이게 맞는 동작인지 생각해 보세요.
+#
+# [BG 힌트 1-5] (선택) 복사한 코드가 두 함수에 똑같이 있는 게 싫다면:
+#   sync_chunk_embeddings(db, post_id=None) 하나로 합치고, 두 줄만 post_id에 따라 다르게 만들어도 돼요.
+#   처음에는 복사로 동작부터 확인하고, 그다음 합치는 걸 추천해요.
+#
+# [확인]
+#   python -c "from app.db import SessionLocal; from app.rag.store import sync_post_embeddings; print(sync_post_embeddings(SessionLocal(), 32))"
+#   이미 임베딩된 글이면 0이 나와야 해요.
 
 
 # ──────────────────────────────────────────────

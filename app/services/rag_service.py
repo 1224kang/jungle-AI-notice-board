@@ -31,6 +31,14 @@ class RagService:
         self.db = db
 
     def ask_rag(self, req: RagQuestion) -> RagRes:
+        # (BackgroundTasks 5단계) 3·4단계가 끝나면 아래 sync_chunk_embeddings 줄은 필요 없어요.
+        # [BG 힌트 5-1] 이 줄과 위의 import(sync_chunk_embeddings)를 지우세요.
+        #   임베딩은 글·댓글을 쓸 때 이미 해 뒀으니, 여기서는 읽기(load_index)만 하면 돼요.
+        #   sync_chunk_embeddings 함수 자체는 지우지 마세요. scripts/build_rag_index.py가 복구용으로 써요.
+        # [BG 힌트 5-2] 생각해 볼 것: 지운 뒤에도 아래 self.db.rollback()이 필요할까요?
+        #   (힌트: load_index의 SELECT도 트랜잭션을 열어요)
+        # [확인] 새 글을 쓰고 몇 초 뒤에 그 글 내용을 물어보세요. 출처에 그 글이 나오면 성공이에요.
+        #
         # ① 새 글이나 댓글이 생겼으면 그 청크만 임베딩해서 저장
         #   (처음 한 번은 scripts/build_rag_index.py로 전부 해 두세요. 여기서 168개를 하면 429가 나요)
         sync_chunk_embeddings(self.db)
