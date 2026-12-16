@@ -1,4 +1,23 @@
-.vscode
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local configuration and agent logs
 .env
-# 에이전트 실행 로그 (app/agent/log.py)
+.env.*
+!.env.example
 logs/
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+.claude/
+.DS_Store

@@ -27,7 +27,9 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.models import ChunkEmbeddings, Posts
 from app.rag.chunk import RagChunk, document_to_chunks
 from app.rag.document import post_to_document
-from app.rag.embedding.embedding import BATCH_SIZE, embed_chunks, embedding_input
+from app.rag.embedding.embedding import (
+    BATCH_SIZE, EMBEDDING_DIMENSION, EMBEDDING_MODEL, embed_chunks, embedding_input,
+)
 
 
 # ──────────────────────────────────────────────
@@ -64,7 +66,8 @@ def load_current_chunks(db: Session) -> list[RagChunk]:
 #   임베딩할 때 실제로 보낸 글(embedding_input: 제목을 붙인 글)로 지문을 만들어야,
 #   "보낸 글이 바뀌면 다시 임베딩"이 정확히 맞아요.
 def text_hash(chunk: RagChunk) -> str:
-    return hashlib.sha256(embedding_input(chunk).encode("utf-8")).hexdigest()
+    key = f"{EMBEDDING_MODEL}\0{EMBEDDING_DIMENSION}\0{embedding_input(chunk)}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 # ──────────────────────────────────────────────
@@ -99,6 +102,7 @@ def sync_chunk_embeddings(db: Session) -> int:
         chunk
         for key, chunk in current.items()
         if key not in stored or stored[key].text_hash != text_hash(chunk)
+        or len(stored[key].embedding) != EMBEDDING_DIMENSION
     ]
     db.commit()
 
@@ -154,10 +158,13 @@ def sync_chunk_embeddings(db: Session) -> int:
 #   (방금 임베딩했든 DB에서 읽었든 똑같이 [(청크, 벡터), ...])
 def load_index(db: Session) -> list[tuple[RagChunk, list[float]]]:
     rows = db.scalars(select(ChunkEmbeddings).order_by(ChunkEmbeddings.post_id, ChunkEmbeddings.chunk_num))
-    return [
-        (RagChunk(post_id=row.post_id, title=row.title, chunk=row.text, chunk_num=row.chunk_num), list(row.embedding))
-        for row in rows
-    ]
+    index = []
+    for row in rows:
+        chunk = RagChunk(row.post_id, row.title, row.text, row.chunk_num)
+        # 도구가 색인 재구축 도중 이전 모델의 벡터를 읽지 않게 한다.
+        if row.text_hash == text_hash(chunk) and len(row.embedding) == EMBEDDING_DIMENSION:
+            index.append((chunk, list(row.embedding)))
+    return index
 
 
 # [확인 방법]

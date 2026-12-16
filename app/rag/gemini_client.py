@@ -36,12 +36,16 @@ RETRY_WAIT_SECONDS = 2
 #   FastAPI의 HTTPException으로 바꿔서 던지면, 라우터까지 올라가서 프론트에 {"detail": 메시지}로 전달돼요.
 #   assistant.js는 응답이 실패면 result.detail을 화면에 보여 줘요.
 def gemini_post(path: str, body: dict, timeout: float = 30) -> dict:
+    api_key = settings.gemini_api_key.get_secret_value().strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="AI 기능을 사용하려면 GEMINI_API_KEY를 설정해 주세요.")
+
     request = urllib.request.Request(
         API_BASE + path,
         data=json.dumps(body).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "x-goog-api-key": settings.gemini_api_key.get_secret_value(),
+            "x-goog-api-key": api_key,
         },
         method="POST",
     )

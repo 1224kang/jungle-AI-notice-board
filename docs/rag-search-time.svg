@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="398" viewBox="0 0 960 398" role="img" aria-labelledby="title desc">
+<title id="title">질문별 Gemini 검색 시간 중앙값</title>
+<desc id="desc">TCP는 조건부 재작성에서 빨라졌고 레이지로드와 점심 메뉴 질문은 항상 재작성할 때보다 느려졌다. 단위는 초.</desc>
+<rect width="960" height="398" rx="18" fill="#101e30"/>
+<g font-family="Pretendard, Apple SD Gothic Neo, Malgun Gothic, sans-serif" fill="#f7fafc">
+<text x="30" y="44" font-size="23" font-weight="700">질문별 검색 시간</text>
+<text x="30" y="72" font-size="16" fill="#b6c6da">3회 중앙값 · 단위 초 · 짧을수록 빠름</text>
+<circle cx="490" cy="45" r="6" fill="#9caec7"/><text x="504" y="51" font-size="17">원문만</text>
+<circle cx="611" cy="45" r="6" fill="#f5b678"/><text x="625" y="51" font-size="17">항상 재작성</text>
+<circle cx="760" cy="45" r="6" fill="#44d9be"/><text x="774" y="51" font-size="17">실패 시 재작성</text>
+<path d="M210 109V379" stroke="#2c3c52"/><text x="210" y="100" text-anchor="middle" fill="#adbed5" font-size="14">0</text>
+<path d="M346 109V379" stroke="#2c3c52"/><text x="346" y="100" text-anchor="middle" fill="#adbed5" font-size="14">2</text>
+<path d="M482 109V379" stroke="#2c3c52"/><text x="482" y="100" text-anchor="middle" fill="#adbed5" font-size="14">4</text>
+<path d="M618 109V379" stroke="#2c3c52"/><text x="618" y="100" text-anchor="middle" fill="#adbed5" font-size="14">6</text>
+<path d="M754 109V379" stroke="#2c3c52"/><text x="754" y="100" text-anchor="middle" fill="#adbed5" font-size="14">8</text>
+<path d="M890 109V379" stroke="#2c3c52"/><text x="890" y="100" text-anchor="middle" fill="#adbed5" font-size="14">10</text>
+<text x="30" y="144" font-size="20" font-weight="700">TCP 연결</text><text x="30" y="168" font-size="16" fill="#b6c6da">원문에서 적중</text>
+<rect x="210" y="116" width="54.14" height="14" rx="4" fill="#9caec7"/><text x="274.14" y="129" fill="#9caec7" font-size="17" font-weight="600">0.80</text>
+<rect x="210" y="139" width="608.11" height="14" rx="4" fill="#f5b678"/><text x="828.11" y="152" fill="#f5b678" font-size="17" font-weight="600">8.94</text>
+<rect x="210" y="162" width="47.50" height="14" rx="4" fill="#44d9be"/><text x="267.50" y="175" fill="#44d9be" font-size="17" font-weight="600">0.70</text>
+<text x="30" y="237" font-size="20" font-weight="700">레이지로드</text><text x="30" y="261" font-size="16" fill="#b6c6da">확장 후 적중</text>
+<rect x="210" y="209" width="41.54" height="14" rx="4" fill="#9caec7"/><text x="261.54" y="222" fill="#9caec7" font-size="17" font-weight="600">0.61</text>
+<rect x="210" y="232" width="504.08" height="14" rx="4" fill="#f5b678"/><text x="724.08" y="245" fill="#f5b678" font-size="17" font-weight="600">7.41</text>
+<rect x="210" y="255" width="596.88" height="14" rx="4" fill="#44d9be"/><text x="816.88" y="268" fill="#44d9be" font-size="17" font-weight="600">8.78</text>
+<text x="30" y="330" font-size="20" font-weight="700">점심 메뉴</text><text x="30" y="354" font-size="16" fill="#b6c6da">정답 자료 없음</text>
+<rect x="210" y="302" width="48.49" height="14" rx="4" fill="#9caec7"/><text x="268.49" y="315" fill="#9caec7" font-size="17" font-weight="600">0.71</text>
+<rect x="210" y="325" width="485.28" height="14" rx="4" fill="#f5b678"/><text x="705.28" y="338" fill="#f5b678" font-size="17" font-weight="600">7.14</text>
+<rect x="210" y="348" width="589.21" height="14" rx="4" fill="#44d9be"/><text x="809.21" y="361" fill="#44d9be" font-size="17" font-weight="600">8.66</text>
+</g></svg>

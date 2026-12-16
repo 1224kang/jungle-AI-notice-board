@@ -13,10 +13,9 @@
 # contents가 바퀴마다 이렇게 쌓여요 (comment_summary 예):
 #   [{"role": "user",  "parts": [{"text": "12번 글 댓글 정리해줘"}]},
 #    {"role": "model", "parts": [{"functionCall": {"name": "get_post_comments", "args": {"post_id": 12}, ...}, "thoughtSignature": ...}]},
-#    {"role": "user",  "parts": [{"functionResponse": {"name": "get_post_comments", "response": {"result": "[#12] ..."}, ...}}]}]
+#    {"role": "user",  "parts": [{"functionResponse": {"name": "get_post_comments", "response": {"ok": true, "data": {"posts": [...]}}, ...}}]}]
 
 import json
-import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,10 +24,10 @@ from fastapi import HTTPException
 
 from app.agent.classify import classify_request
 from app.agent.log import save_run
-from app.agent.tools import TOOL_FUNCTIONS, TOOLS_BY_TYPE, call_gemini, declarations_for
+from app.tools.registry import call_tool, failure
+from app.agent.tools import TOOLS_BY_TYPE, call_gemini, declarations_for
 
 MAX_STEPS = 5
-POST_ID_PATTERN = re.compile(r"\[#(\d+)\]")  # 도구 결과의 "[#33] 제목" 모양
 # 같은 도구를 인자만 바꿔 가며 계속 부르는 것도 막아요 (예: search_posts를 검색어만 바꿔 5번)
 MAX_CALLS_PER_TOOL = 3
 
@@ -82,7 +81,7 @@ TYPE_INSTRUCTIONS = {
         "duplicate_level은 같은 질문에 답까지 있는 글이 있으면 high, 주제는 겹치지만 초안의 핵심 질문은 다루지 않으면 medium, "
         "관련 글이 거의 없으면 low입니다. "
         "recommendation.action은 기존 글에서 이어서 묻는 게 나으면 comment(target_post_id에 그 글 번호), 아니면 new_post입니다. "
-        "related_posts에는 도구 결과에 [#번호]로 나온 글만 넣으세요. "
+        "related_posts에는 도구 결과의 data.posts에 id가 있는 글만 넣으세요. "
         "improved_titles는 초안의 핵심 질문이 드러나게 2~3개, tags는 기존 태그 위주로 2~4개 제안하세요. "
         "summary에는 사용자에게 보여 줄 판단 요약을 2~3문장으로 쓰세요."
     ),
@@ -135,25 +134,8 @@ class AgentResult:
     rounds: int = 0                   # Gemini를 부른 바퀴 수 (NONE 마무리 포함)
     hit_max_steps: bool = False
     data: dict | None = None          # TYPE_SCHEMAS가 있는 유형이면 파싱한 JSON
-    # 도구 결과에 [#번호]로 나온 글 번호. LLM이 지어낸 번호를 걸러 낼 때 써요
+    # 도구가 반환한 posts의 실제 ID. LLM이 지어낸 번호를 걸러 낼 때 써요
     seen_post_ids: set[int] = field(default_factory=set)
-
-
-def run_tool(name: str, args: dict, allowed: list[str]) -> str:
-    """도구 하나 실행. 실패하면 예외 대신 이유를 담은 ValueError를 던져요."""
-    if name not in allowed:
-        raise ValueError(f"{name}은(는) 이 요청에서 쓸 수 없는 도구예요. 사용할 수 있는 도구: {', '.join(allowed)}")
-    try:
-        return TOOL_FUNCTIONS[name](**args)
-    except TypeError:
-        # Gemini가 인자 이름이나 개수를 틀리게 준 경우
-        raise ValueError(f"{name}에 맞지 않는 인자예요: {args}") from None
-    except HTTPException as error:
-        # 도구 안에서 Gemini 임베딩이 실패한 경우 (429, 503 등)
-        raise ValueError(str(error.detail)) from None
-    except Exception as error:
-        # ToolError("검색 인덱스가 비어 있어요" 등)와 그 밖의 예외. 메시지가 곧 실패 이유예요
-        raise ValueError(str(error) or type(error).__name__) from None
 
 
 def collect_text(parts: list[dict]) -> str:
@@ -252,21 +234,21 @@ def _run(message: str, result: AgentResult, request_type: str | None) -> None:
 
             if key in seen_calls:
                 step.update(status="skipped", error="같은 인자로 이미 호출함")
-                payload = {"error": "같은 도구를 같은 인자로 이미 불렀어요. 이전 결과를 쓰거나 답변을 마무리하세요."}
+                payload = failure("REPEATED_CALL", step["error"])
             elif call_counts.get(name, 0) >= MAX_CALLS_PER_TOOL:
                 step.update(status="skipped", error=f"{name} 호출 {MAX_CALLS_PER_TOOL}회 초과")
-                payload = {"error": f"{name}은(는) 이미 {MAX_CALLS_PER_TOOL}번 불렀어요. 지금까지 결과로 답하세요."}
+                payload = failure("CALL_LIMIT", step["error"])
             else:
                 seen_calls.add(key)
                 call_counts[name] = call_counts.get(name, 0) + 1
-                try:
-                    output = run_tool(name, args, allowed)
-                    step.update(status="ok", result=output[:300])  # 로그용이라 앞부분만
-                    result.seen_post_ids.update(int(n) for n in POST_ID_PATTERN.findall(output))
-                    payload = {"result": output}
-                except ValueError as error:
-                    step.update(status="error", error=str(error))
-                    payload = {"error": str(error)}
+                payload = call_tool(name, args, source="agent", allowed=allowed)
+                if payload["ok"]:
+                    data = payload["data"]
+                    step.update(status="ok", result=json.dumps(data, ensure_ascii=False)[:300])
+                    result.seen_post_ids.update(post["id"] for post in data.get("posts", []))
+                else:
+                    error = payload["error"]
+                    step.update(status="error", error=error["message"], error_code=error["code"])
 
             steps.append(step)
             response = {"name": name, "response": payload}

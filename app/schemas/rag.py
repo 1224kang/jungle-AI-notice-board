@@ -19,3 +19,6 @@ class RagDocument(BaseModel):
     post_id: int
     title: str
     text: str
+    author: str = ""
+    tags: list[str] = Field(default_factory=list)
+    comments: list[str] = Field(default_factory=list)

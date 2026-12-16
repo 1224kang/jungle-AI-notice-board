@@ -69,8 +69,12 @@ def embed_text(text: str) -> list[float]:
 #     | 최종 발표 어디서 해?  | 0.498 (답이 없는 32번 5번째 청크가 1등) | 0.603 (답이 있는 8번째 청크가 1등) |
 #     | 오늘 점심 뭐 먹지?    | 0.550    | 0.507     |
 #   붙이지 않으면 관계없는 질문(0.550)이 관련 질문(0.498)보다 점수가 높아서, 기준값으로 거를 수가 없었어요.
+def query_input(question: str) -> str:
+    return f"task: question answering | query: {question}"
+
+
 def embed_query(question: str) -> list[float]:
-    return embed_text(f"task: question answering | query: {question}")
+    return embed_text(query_input(question))
 
 
 # ──────────────────────────────────────────────
@@ -150,10 +154,7 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
 # [힌트 4-3] 반환 모양은 정해 두었어요: [(청크, 벡터), (청크, 벡터), ...]
 #   다른 모양이 더 편하면 바꿔도 돼요 (예: 청크에 벡터 필드를 추가하기).
 def embedding_input(chunk: RagChunk) -> str:
-    # chunk.py 힌트 3-3에서 고민했던 것: 두 번째 조각부터는 "제목: ..." 줄이 없어요.
-    #   "금요일 오후 2시, 3층 대강의실" 조각만 봐서는 무슨 발표인지 알 수 없으니까,
-    #   임베딩할 때만 제목을 앞에 붙여 줘요. (청크에 저장하는 글 자체는 그대로 둬요)
-    if chunk.chunk.startswith("제목:"):
+    if chunk.is_comment or chunk.chunk.startswith("제목:"):
         return chunk.chunk
     return f"제목: {chunk.title}\n{chunk.chunk}"
 
