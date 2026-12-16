@@ -18,19 +18,27 @@
 
   <main class="container">
     <form id="ask-form" class="card">
-      <label for="question">게시판에 물어보기</label>
+      <label for="question">게시판 AI 도우미에게 요청하기</label>
       <textarea id="question" style="min-height: 90px" placeholder="프로세스와 스레드 차이를 설명한 글을 찾아줘"></textarea>
-      <div class="actions"><button type="submit">질문하기</button></div>
+
+      <div class="examples">
+        <span class="hint">예시</span>
+        <button type="button" class="chip" data-q="프로세스와 스레드 차이를 설명한 글을 찾아줘">게시판 질문</button>
+        <button type="button" class="chip" data-q="프로세스와 스레드 차이를 공부했는데 문맥 교환 비용이 아직 헷갈립니다. 이 질문을 게시판에 올려도 될까요?">중복 확인</button>
+        <button type="button" class="chip" data-q="TCP 3-way handshake가 왜 필요한지 궁금하다는 글을 쓰려는데 제목과 태그를 추천해줘">글쓰기 보조</button>
+        <button type="button" class="chip" data-q="18번 게시글 댓글 흐름을 정리해줘">댓글 요약</button>
+        <button type="button" class="chip" data-q="이번 주 많이 나온 주제를 알려줘">주간 리포트</button>
+      </div>
+
+      <div class="actions">
+        <label class="mode"><input type="checkbox" id="rag-only"> RAG만 사용 (Day 3 비교용)</label>
+        <button id="ask-btn" type="submit">요청하기</button>
+      </div>
     </form>
 
     <section class="card">
-      <h2 style="font-size: 17px; margin: 0">답변</h2>
-      <div id="answer" class="post-body empty">질문을 입력하면 게시판 글을 근거로 답변합니다.</div>
-    </section>
-
-    <section class="card">
-      <h2 style="font-size: 17px; margin: 0">참고 게시글</h2>
-      <ul id="sources" class="post-list" style="margin-top: 12px"></ul>
+      <h2 style="font-size: 17px; margin: 0">결과</h2>
+      <div id="answer" class="post-body empty">요청을 입력하면 Agent가 유형을 판단하고 필요한 tool을 골라 답합니다.</div>
     </section>
   </main>
 

@@ -27,3 +27,10 @@ RAG_MIN_SCORE = float(os.getenv("RAG_MIN_SCORE", "0.70"))
 # 0.85는 임시값. 실제 Gemini 점수를 찍어 보고 Day 3처럼 다시 정한다
 DUPLICATE_TOP_K = int(os.getenv("DUPLICATE_TOP_K", "3"))
 DUPLICATE_HIGH_SCORE = float(os.getenv("DUPLICATE_HIGH_SCORE", "0.85"))
+
+# Day 5: Agent
+AGENT_MAX_STEPS = int(os.getenv("AGENT_MAX_STEPS", "5"))  # tool 실행 최대 횟수 (무한 루프 방지)
+
+# Day 5: suggest_tags 후보 태그
+TAG_SIMILAR_POSTS = int(os.getenv("TAG_SIMILAR_POSTS", "5"))  # 태그를 가져올 비슷한 글 수
+TAG_POPULAR_LIMIT = int(os.getenv("TAG_POPULAR_LIMIT", "15"))  # 함께 보여 줄 인기 태그 수

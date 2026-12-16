@@ -201,7 +201,7 @@ LLM은 코드를 보지 않고 명세만 보고 "언제, 어떤 값으로 부를
 
 **11. MCP 라이브러리를 쓰나?**
 - 공식 `mcp` SDK의 low-level `Server` + `stdio_server`. 통신·JSON-RPC는 SDK, 검증·오류·로그는 우리 `call_tool`
-- FastMCP(데코레이터로 자동 스키마)도 있지만, 이미 pydantic 스키마와 `call_tool`이 있어 그대로 연결
+- 고수준 API `MCPServer`(mcp 1.x의 FastMCP, `@mcp.tool()` 데코레이터로 자동 스키마)도 있지만, 이미 pydantic 스키마와 `call_tool`이 있어 그대로 연결
 
 **12. 태그 추천은 결국 많이 쓰인 태그를 돌려주는 것 아닌가?**
 - 아니다. 인기 태그 30개는 고를 수 있는 단어장이고, LLM이 글을 읽고 맞는 것을 고른다. 없으면 새로 만든다

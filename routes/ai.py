@@ -1,7 +1,8 @@
 """AI 기능 API.
 
 - /api/rag/ask   → Day 3 (RAG 질의응답)   ★ rag_ask 직접 구현 ★
-- /api/agent/run → Day 5 (Agent 실행, 지금은 501)
+- /api/agent/run → Day 5 (Agent 실행, services/agent.py)
+- /api/agent/runs/<run_id> → Day 5 (Agent 실행 로그 조회)
 
 테스트:  pytest tests/test_rag_api.py -v
 """
@@ -9,10 +10,12 @@ from flask import Blueprint, current_app, jsonify, request
 
 from db.database import get_db
 from errors import ApiError
-from schemas import RagAsk
+from schemas import AgentRun, RagAsk
+from services.agent import get_run, run_agent
 from services.embeddings import get_embedder
 from services.llm import LLMError, ask_llm
 from services.rag import answer_question
+from services.tools import ToolContext
 
 bp = Blueprint("ai", __name__, url_prefix="/api")
 
@@ -78,4 +81,20 @@ def rag_ask():
 
 @bp.post("/agent/run")
 def agent_run():
-    raise ApiError(501, "NOT_IMPLEMENTED", "Agent 실행은 Day 5에 구현할 예정입니다.")
+    """요청 {"request": "...", "title"?, "body"?, "post_id"?} → 200 Agent 결과
+
+    tool 실패나 LLM 실패는 예외가 아니라 결과의 errors와 answer에 담겨 200으로 온다.
+    (어떤 단계가 왜 실패했는지 화면에 보여 주기 위해)
+    """
+    req = AgentRun(**_json_body())
+    ctx = ToolContext(conn=get_db(), embedder=_embedder(), llm=_llm())
+    result = run_agent(ctx, req.request, title=req.title, body=req.body, post_id=req.post_id)
+    return jsonify(result)
+
+
+@bp.get("/agent/runs/<run_id>")
+def agent_run_log(run_id: str):
+    run = get_run(get_db(), run_id)
+    if run is None:
+        raise ApiError(404, "RUN_NOT_FOUND", f"Agent 실행 기록 {run_id}를 찾을 수 없습니다.")
+    return jsonify(run)
