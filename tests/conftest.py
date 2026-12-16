@@ -76,7 +76,7 @@ def app(tmp_path):
 
 @pytest.fixture
 def mcp_db(tmp_path, monkeypatch):
-    """MCP 서버가 임시 DB(seed 32개)를 쓰게 한다. 진짜 forum.db는 건드리지 않는다."""
+    """MCP 서버가 임시 DB(seed 글)를 쓰게 한다. 진짜 forum.db는 건드리지 않는다."""
     import mcp_server
     path = str(tmp_path / "mcp.db")
     monkeypatch.setattr(mcp_server, "DATABASE", path)

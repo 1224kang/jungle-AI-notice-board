@@ -321,9 +321,11 @@ def sync_index(conn):
     순서
       1) 지금 글마다 doc_hash 계산
       2) 저장된 (post_id, doc_hash)와 비교 → 새 글/바뀐 글/지워진 글 구분
-      3) 새 글·바뀐 글의 chunk를 한 번에 embed (요청 수를 줄이려고 모아서 보냄)
-      4) 글 단위로 "기존 chunk 삭제 → 새 chunk 삽입"을 한 트랜잭션으로
-    임베딩이 실패하면(LLMError) DB를 건드리기 전에 예외가 올라가므로 색인이 반쯤 깨지지 않는다.
+      3) 새 글·바뀐 글을 chunk 50개(llm.EMBED_BATCH_SIZE) 이하 묶음으로 나눠, 묶음마다 embed 1번
+      4) 묶음이 끝날 때마다 글 단위로 "기존 chunk 삭제 → 새 chunk 삽입"을 한 트랜잭션으로
+    임베딩이 실패하면(LLMError) 그 묶음은 DB를 건드리기 전에 예외가 올라가므로 글 하나가 반쯤 저장되지 않는다.
+    앞 묶음은 이미 저장돼 있어서, 다음에 부르면 남은 글부터 이어서 한다.
+      (한꺼번에 저장하면 무료 티어 분당 한도보다 조각이 많을 때 매번 처음부터 다시 하다 429가 나서 영영 안 끝난다.)
 
     반환: {"embedded_posts": n, "embedded_chunks": n, "removed_posts": n}
     """
@@ -339,27 +341,39 @@ def sync_index(conn):
             todo.append((post, h, chunk_post(post)))
     removed = set(stored) - {p["id"] for p in posts}
 
-    # 3) 모든 chunk를 평평한 리스트로 펴서 한 번에 embed → 다시 글별로 잘라 쓴다.
-    flat = [c["text"] for _post, _h, chunks in todo for c in chunks]
-    vectors = llm.embed(flat, task_type="RETRIEVAL_DOCUMENT") if flat else []
+    batches = [[]]  # 글을 쪼개지 않고 chunk 합이 EMBED_BATCH_SIZE 이하가 되게 묶는다
+    size = 0
+    for item in todo:
+        if batches[-1] and size + len(item[2]) > llm.EMBED_BATCH_SIZE:
+            batches.append([])
+            size = 0
+        batches[-1].append(item)
+        size += len(item[2])
 
-    # 4) 저장
-    i = 0
-    for post, h, chunks in todo:
-        with conn:  # 정상 종료면 commit, 예외면 rollback
-            conn.execute("DELETE FROM rag_chunks WHERE post_id = ?", (post["id"],))
-            for idx, chunk in enumerate(chunks):
-                conn.execute(
-                    "INSERT INTO rag_chunks (post_id, chunk_index, kind, doc_hash, title, text, embedding)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (post["id"], idx, chunk["kind"], h, post["title"], chunk["text"], json.dumps(vectors[i])),
-                )
-                i += 1
+    embedded_chunks = 0
+    for batch in batches:
+        # 3) 묶음의 chunk를 평평한 리스트로 펴서 한 번에 embed → 다시 글별로 잘라 쓴다.
+        flat = [c["text"] for _post, _h, chunks in batch for c in chunks]
+        vectors = llm.embed(flat, task_type="RETRIEVAL_DOCUMENT") if flat else []
+        embedded_chunks += len(flat)
+
+        # 4) 저장
+        i = 0
+        for post, h, chunks in batch:
+            with conn:  # 정상 종료면 commit, 예외면 rollback
+                conn.execute("DELETE FROM rag_chunks WHERE post_id = ?", (post["id"],))
+                for idx, chunk in enumerate(chunks):
+                    conn.execute(
+                        "INSERT INTO rag_chunks (post_id, chunk_index, kind, doc_hash, title, text, embedding)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (post["id"], idx, chunk["kind"], h, post["title"], chunk["text"], json.dumps(vectors[i])),
+                    )
+                    i += 1
     if removed:
         with conn:
             conn.executemany("DELETE FROM rag_chunks WHERE post_id = ?", [(pid,) for pid in removed])
 
-    return {"embedded_posts": len(todo), "embedded_chunks": len(flat), "removed_posts": len(removed)}
+    return {"embedded_posts": len(todo), "embedded_chunks": embedded_chunks, "removed_posts": len(removed)}
 
 
 def load_index(conn, kinds=None):
@@ -829,7 +843,13 @@ def nearest_posts(conn, text, k=TAG_NEIGHBORS):
 #   0.001 차이로 갈리는 값이라 글이 하나만 늘어도 뒤집힌다. 그래서 올리지 않았다.
 #   키워드 점수(BM25)를 더하는 하이브리드도 재 봤지만 이 게시판에선 "추천"이 #37에만 있는 드문 단어라
 #   오히려 점수를 올려서 넣지 않았다. 과정과 수치는 docs/검색-개선-학습노트.md 4.5, 5장.
-NEIGHBOR_MIN_LIFT = 0.08
+#
+# 2026-12-15 글을 107개로 늘린 뒤 예시 19개로 다시 재고 0.10으로 올렸다 (Yeon 결정). 최고점 / lift:
+#   남아야 할 관련 글 중 가장 낮은 lift   "git 머지 충돌" → 커밋 되돌리기 글 0.660 / +0.107
+#   빠져야 할 글 중 가장 높은 lift        "점심 메뉴 추천 좀" → #37 0.689 / +0.094, 감기 글 0.678 / +0.083
+#   위에서 올리지 못한 이유였던 realloc → #13은 중앙값이 내려가면서 +0.099 → +0.126이 되어 남는다.
+#   간격이 0.013뿐이라 글이 더 늘면 다시 재 봐야 한다.
+NEIGHBOR_MIN_LIFT = 0.10
 
 # 글이 너무 적으면 중앙값이 의미가 없다(글 1개면 중앙값 = 자기 자신이라 lift가 늘 0).
 # 그럴 땐 상대 조건을 끄고 절대 점수만 본다.

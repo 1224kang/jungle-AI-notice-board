@@ -38,7 +38,9 @@ EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 EMBED_DIM = 768
 
 TIMEOUT_MS = 30_000      # 요청 하나를 기다리는 최대 시간(밀리초). SDK가 ms 단위를 쓴다.
-EMBED_BATCH_SIZE = 100   # 한 번의 embed 요청에 넣을 수 있는 최대 개수
+# 한 번의 embed 요청에 넣을 문장 수. API 상한은 100이지만, 무료 티어는 요청 수가 아니라 문장 수로 분당 100개를 센다.
+# 100개씩 보내면 같은 1분 안에 다른 호출이 하나만 있어도 통째로 429가 나서 절반으로 둔다.
+EMBED_BATCH_SIZE = 50
 
 
 class LLMError(Exception):
