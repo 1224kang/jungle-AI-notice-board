@@ -4,6 +4,8 @@
 """
 import pytest
 
+import db
+import seed
 from app import create_app
 from seed_data import SEED_POSTS
 
@@ -19,6 +21,19 @@ def test_seed_has_30_or_more_posts(client):
     assert data["total"] == len(SEED_POSTS) >= 30
     first = data["posts"][0]
     assert {"id", "title", "author", "tags", "created_at", "comment_count"} <= first.keys()
+
+
+def test_seed_add_keeps_existing_posts(tmp_path):
+    path = str(tmp_path / "add.db")
+    conn = db.connect(path)
+    db.init_db(conn)
+    seed.insert_posts(conn, SEED_POSTS[:32])
+    mine = db.create_post("내가 쓴 글", "본문", "나", [], conn=conn)
+    assert seed.add_missing(path) == len(SEED_POSTS) - 32
+    assert seed.add_missing(path) == 0  # 두 번 돌려도 중복으로 안 들어간다
+    assert conn.execute("SELECT title FROM posts WHERE id = ?", (mine,)).fetchone()["title"] == "내가 쓴 글"
+    assert conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == len(SEED_POSTS) + 1
+    conn.close()
 
 
 def test_list_is_newest_first_and_paged(client):

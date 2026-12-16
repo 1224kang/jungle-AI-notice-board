@@ -7,6 +7,7 @@ import pytest
 import db
 import rag
 from llm import LLMError
+from seed_data import SEED_POSTS
 
 
 # ---------- 문서 만들기 ----------
@@ -106,16 +107,17 @@ def test_sync_index_embeds_only_changed_posts(app, fake_llm):
         conn = db.get_db()
 
         first = rag.sync_index(conn)
-        assert first["embedded_posts"] == 32 and first["removed_posts"] == 0
-        assert len(fake_llm.embed_calls) == 1  # 전부 모아서 한 번에 보냈다
+        assert first["embedded_posts"] == len(SEED_POSTS) and first["removed_posts"] == 0
+        calls = len(fake_llm.embed_calls)
+        assert all(len(c) <= rag.llm.EMBED_BATCH_SIZE for c in fake_llm.embed_calls)  # 묶음 크기 이하로 모아서 보냈다
         items = rag.load_index(conn)
         assert len(items) == first["embedded_chunks"]
-        assert {i["post_id"] for i in items} == set(range(1, 33))
+        assert {i["post_id"] for i in items} == set(range(1, len(SEED_POSTS) + 1))
         assert isinstance(items[0]["vector"], list)
 
         # 아무것도 안 바뀌면 다시 임베딩하지 않는다
         assert rag.sync_index(conn)["embedded_posts"] == 0
-        assert len(fake_llm.embed_calls) == 1
+        assert len(fake_llm.embed_calls) == calls
 
         # 댓글이 달린 글 하나만 다시 임베딩
         db.create_comment(5, "테스터", "새 댓글")
@@ -127,6 +129,26 @@ def test_sync_index_embeds_only_changed_posts(app, fake_llm):
             conn.execute("DELETE FROM posts WHERE id = 32")
         assert rag.sync_index(conn)["removed_posts"] == 1
         assert all(i["post_id"] != 32 for i in rag.load_index(conn))
+
+
+def test_sync_index_resumes_after_rate_limit(app, fake_llm, monkeypatch):
+    with app.app_context():
+        conn = db.get_db()
+        ok = rag.llm.embed
+
+        def fail_second(texts, task_type="RETRIEVAL_DOCUMENT"):
+            if fake_llm.embed_calls:
+                raise LLMError("rate_limit", "한도")
+            return ok(texts, task_type)
+
+        monkeypatch.setattr(rag.llm, "embed", fail_second)
+        with pytest.raises(LLMError):
+            rag.sync_index(conn)
+        saved = len({i["post_id"] for i in rag.load_index(conn)})
+        assert 0 < saved < len(SEED_POSTS)  # 첫 묶음은 저장됐다
+
+        monkeypatch.setattr(rag.llm, "embed", ok)
+        assert rag.sync_index(conn)["embedded_posts"] == len(SEED_POSTS) - saved  # 남은 글만
 
 
 def test_sync_index_keeps_old_index_when_embed_fails(app, fake_llm, monkeypatch):
@@ -250,7 +272,7 @@ def test_index_has_kinds_and_nearest_uses_post_chunks_only(app, fake_llm):
         kinds = {i["kind"] for i in rag.load_index(conn)}
         assert kinds == {"post", "comment"}
         posts_only = rag.load_index(conn, kinds=("post",))
-        assert len(posts_only) == 32 and all(i["chunk_index"] == 0 for i in posts_only)
+        assert len(posts_only) == len(SEED_POSTS) and all(i["chunk_index"] == 0 for i in posts_only)
 
         # #9의 "버퍼"는 댓글에만 있다. 질문 답변 검색(retrieve)은 댓글 조각으로 찾고,
         # 비슷한 글(nearest_posts)은 본문 조각만 보므로 "버퍼"만으로는 점수가 안 붙는다.
@@ -266,5 +288,5 @@ def test_old_table_without_kind_is_rebuilt(app, fake_llm):
             conn.execute("CREATE TABLE rag_chunks (id INTEGER PRIMARY KEY, post_id INTEGER, chunk_index INTEGER,"
                          " doc_hash TEXT, title TEXT, text TEXT, embedding TEXT)")
             conn.execute("INSERT INTO rag_chunks VALUES (1, 9, 0, 'x', 't', 'old', '[0]')")
-        assert rag.sync_index(conn)["embedded_posts"] == 32  # 지우고 전부 새로 임베딩
+        assert rag.sync_index(conn)["embedded_posts"] == len(SEED_POSTS)  # 지우고 전부 새로 임베딩
         assert all("kind" in i for i in rag.load_index(conn))
