@@ -1,14 +1,52 @@
 # Jungle AI 게시판
 
-**정글 13기 4팀 · 16주차** · [① 초안](#step1)　/　[② Agent](#step2)　/　[③ MCP 도구](#step3)　/　[④ RAG 검색](#step4)　/　[⑤ 저장](#step5)　/　[실행 가이드](#guide)
+**정글 13기 4팀 · 16주차** · [① 초안](#step1)　/　[② Agent](#step2)　/　[③ MCP 도구](#step3)　/　[④ RAG 검색](#step4)　/　[⑤ 저장](#step5)　/　[실행 방법](#guide)
+
+<a id="intro"></a>
 
 > **“이 질문, 새 글로 올릴까요? 기존 글에 댓글로 물어볼까요?”**
 
 게시판에서 비슷한 글을 찾고, 본문과 댓글에 이미 답이 있는지 확인합니다. AI가 근거와 함께 다음 행동을 제안하고 작성자가 직접 수정하고 저장합니다.
 
-| [게시판](http://127.0.0.1:8000/) | [RAG 질문](http://127.0.0.1:8000/assistant) | [Agent](http://127.0.0.1:8000/agent) |
+<details>
+<summary>README 항목 찾기</summary>
+
+| 항목 | 위치 | 항목 | 위치 |
+| --- | --- | --- | --- |
+| 프로젝트 소개 | [맨 위](#intro) | Agent 처리 흐름 | [② Agent](#step2) |
+| 사용 기술 | [사용 기술](#stack) | MCP tool 목록 | [③ MCP 도구](#step3) |
+| 웹 화면 설명 | [웹 화면](#screens) | RAG 구현 방식 | [④ RAG 검색](#step4) |
+| 실행 방법과 환경 변수 | [실행 방법](#guide) | 테스트 질문 5개와 결과 | [테스트 질문](#eval) |
+| API 목록 | [API 목록](#api) | 통합 시나리오 실행 결과 | [⑤ 저장](#step5) |
+| 데이터 구조 | [데이터 구조](#data) | 구현하며 배운 점 | [배운 점](#lessons) |
+| | | 한계점과 개선 아이디어 | [한계점](#limits) |
+
+</details>
+
+<a id="stack"></a>
+
+## 사용 기술
+
+| 영역 | 기술 | 쓰는 곳 |
 | --- | --- | --- |
-| 초안 점검 · 제목과 태그 적용 | 질문에 답한 글과 댓글 찾기 | 댓글 요약 · 사용 도구 확인 |
+| 서버 | Python 3.12 · FastAPI · Pydantic | API, 입력·응답 형식 검증 |
+| DB | PostgreSQL 16 (Docker Compose) · SQLAlchemy · psycopg | 게시글·댓글·태그, 청크별 768차원 임베딩 (`ARRAY(Float)`) |
+| AI | Gemini REST API · `gemini-embedding-2` · `gemini-3.5-flash-lite` | 임베딩, 질문 재작성, 답변 생성, Function Calling |
+| 도구 | MCP Python SDK (Streamable HTTP) | 외부 클라이언트용 게시판 도구 5개 |
+| 화면 | HTML · CSS · JavaScript | 게시판, RAG 질문, Agent 페이지 |
+| 테스트 | unittest · Playwright (Chrome) | 단위 테스트 20개, 웹 통합 테스트 |
+
+<a id="screens"></a>
+
+## 웹 화면
+
+| 화면 | 주소 | 할 수 있는 일 |
+| --- | --- | --- |
+| 게시판 | [`/`](http://127.0.0.1:8000/) | 글 목록·태그 필터·검색, 글과 댓글 보기, 글쓰기. 글쓰기 창의 **AI로 점검**이 중복 여부·작성 제안·제목·태그를 돌려줌 |
+| AI 도우미 | [`/assistant`](http://127.0.0.1:8000/assistant) | 질문을 입력하면 RAG로 답변과 **참고 게시글**을 함께 보여 줌. 근거가 없으면 답하지 않음 |
+| AI 에이전트 | [`/agent`](http://127.0.0.1:8000/agent) | 자유 요청(글 찾기, 댓글 정리, 논쟁 중인 글 찾기 등)을 처리하고 **실행 과정**에 사용한 도구와 인자를 표시 |
+
+아래에서는 게시판 화면의 글쓰기 흐름 하나를 따라가며 세 기능이 어떻게 연결되는지 설명합니다.
 
 ## 질문 하나를 끝까지 따라갑니다
 
@@ -60,6 +98,15 @@ flowchart LR
 
 **AI로 점검**을 누르면 `POST /api/agent/review`가 [Agent](app/agent/agent.py)를 실행합니다. Agent는 요청 유형에 허용된 도구 목록을 Gemini에 넘기고, Gemini가 고른 도구를 실행한 뒤 결과를 다시 Gemini에 돌려줍니다. 이 과정을 필요한 정보가 모일 때까지 반복합니다.
 
+```mermaid
+flowchart LR
+    A[요청 분류] --> B[허용 도구 목록 선택]
+    B --> C[Gemini Function Calling]
+    C -->|도구 호출| D[Registry 실행]
+    D -->|결과 전달| C
+    C -->|더 부를 도구 없음| E[답변·제안 생성]
+```
+
 이번 초안에서 실제로 기록된 단계입니다.
 
 | 라운드 | Gemini가 고른 도구 | 인자 | 목적 |
@@ -93,24 +140,45 @@ flowchart LR
 
 **검증** · 실제 MCP HTTP 호출 6개 사례에서 웹 Agent와 같은 성공·오류 결과를 확인했습니다.
 
-<details>
-<summary>MCP 도구 5개</summary>
+### MCP tool 목록
 
-| 도구 | 역할 |
-| --- | --- |
-| `search_posts` | 질문과 관련된 글 검색 |
-| `detect_duplicate` | 초안과 비슷한 글을 후보로 제시 |
-| `get_post_comments` | 후보 글의 본문과 댓글 조회 |
-| `suggest_tags` | 유사 글에서 태그 추천 |
-| `get_active_posts` | 최근 댓글 활동이 많은 글 조회 |
+| 도구 | 입력 | 역할 |
+| --- | --- | --- |
+| `search_posts` | `query` | 질문과 관련된 글 검색 (원문 실패 시 재작성 1회) |
+| `detect_duplicate` | `title, body` | 초안과 유사도 0.8 이상인 글을 중복 후보로 제시 |
+| `get_post_comments` | `post_id` | 후보 글의 본문과 댓글 조회 |
+| `suggest_tags` | `title, body` | 유사도 0.6 이상인 글의 태그를 빈도순으로 추천 |
+| `get_active_posts` | `days`(기본 7), `limit`(기본 3) | 최근 댓글이 많이 달린 글과 최신 댓글 조회 |
 
-</details>
+외부 MCP 클라이언트는 `python -m app.mcp_server` 실행 후 `http://127.0.0.1:8001/mcp`로 연결합니다.
 
 <a id="step4"></a>
 
 ## ④ `search_posts` 안쪽 · RAG 검색
 
 `search_posts`, `detect_duplicate`, `suggest_tags`는 모두 같은 RAG 검색을 사용합니다. 이 단계에서 정한 것은 두 가지입니다. **글을 어떻게 자를지**, 그리고 **못 찾았을 때 질문을 다시 쓸지**입니다.
+
+### RAG 구현 방식
+
+```mermaid
+flowchart LR
+    subgraph IDX["색인 · build_rag_index"]
+        P[게시글 + 댓글] --> D[문서 변환] --> C[청킹] --> E[Gemini 임베딩 768차원] --> DB[(chunk_embeddings)]
+    end
+    subgraph ASK["질문할 때"]
+        Q[질문] --> QE[질문 임베딩] --> S[내적으로 유사도 계산] --> K[0.55 이상 · 글당 제한 · 상위 5개]
+    end
+    DB --> S
+    K --> G[답변 생성 · 출처 검증]
+```
+
+| 단계 | 파일 | 하는 일 |
+| --- | --- | --- |
+| 문서 변환 | [document.py](app/rag/document.py) | 게시글의 제목·태그·본문·댓글을 검색용 텍스트로 정리 |
+| 청킹 | [chunk.py](app/rag/chunk.py) | 본문과 댓글을 나누고 최대 500자, 겹침 100자로 분할 |
+| 임베딩·저장 | [embedding.py](app/rag/embedding/embedding.py) · [store.py](app/rag/store.py) | 청크를 768차원으로 임베딩해 DB에 저장. 텍스트·모델 해시로 바뀐 청크만 다시 임베딩 |
+| 검색 | [search.py](app/rag/search.py) · [rewrite.py](app/rag/rewrite.py) | 질문 벡터와 내적, 0.55 미만 제외, 글당 근거 수 제한. 결과가 없으면 질문 재작성 1회 |
+| 답변 | [generate.py](app/rag/generate.py) · [rag_service.py](app/services/rag_service.py) | 근거만으로 답변 생성. `answerable`이 거짓이거나 출처가 검색 결과에 없으면 답하지 않음 |
 
 ### 질문은 본문에, 답은 댓글에 있었습니다
 
@@ -120,8 +188,9 @@ flowchart LR
 | 긴 글 하나가 상위 5개를 독점할 수 있음 | 답변 근거는 글당 최대 2개, 게시글 검색 도구는 글당 1개 선택 |
 | 관련 글에도 답이 없을 수 있음 | 모델의 `answerable`과 실제 검색된 출처 ID를 함께 검증 |
 
-<details>
-<summary>오프라인 실험 · 테스트 질문 5개와 청킹 전후 결과</summary>
+<a id="eval"></a>
+
+### 테스트 질문 5개와 결과
 
 시드 36개 글에서 댓글에 답이 있는 질문 5개를 골랐습니다. 같은 글의 정답 구절이 상위 5개 조각 중 하나에 있으면 적중으로 셌습니다.
 
@@ -140,8 +209,6 @@ flowchart LR
 | 브라우저에서 DNS 질의는 항상 발생하나요? | 유효한 캐시가 있으면 질의 감소 | 2 → 2 |
 | TCP에서 send와 recv 호출 단위가 다른 이유는? | TCP는 바이트 스트림 | 1 → 1 |
 | 발표 자료 링크를 공유하려면 권한은 어떻게 설정하나요? | 링크가 있는 모든 사용자에게 보기 허용 | 1 → 3 |
-
-</details>
 
 ### 원문 검색이 실패할 때만 질문을 다시 씁니다
 
@@ -213,7 +280,7 @@ AI는 제안만 합니다. 작성자가 제목과 태그를 적용하고 관련 
 <details>
 <summary>Chrome 통합 테스트 다시 실행하기</summary>
 
-[실행 가이드](#guide)에 따라 별도 테스트 DB에 기본 데이터와 색인을 준비하고 앱을 실행합니다. Node.js와 Chrome이 필요합니다. 테스트는 Gemini API를 사용하고 **글 한 건을 실제로 저장**합니다. 반복 실행 시 기존 글에 따라 추천이 달라질 수 있습니다.
+[실행 방법](#guide)에 따라 별도 테스트 DB에 기본 데이터와 색인을 준비하고 앱을 실행합니다. Node.js와 Chrome이 필요합니다. 테스트는 Gemini API를 사용하고 **글 한 건을 실제로 저장**합니다. 반복 실행 시 기존 글에 따라 추천이 달라질 수 있습니다.
 
 ```bash
 npm install --no-save --package-lock=false --prefix .venv/ui playwright-core
@@ -224,19 +291,34 @@ NODE_PATH="$PWD/.venv/ui/node_modules" TEST_BOARD_URL=http://127.0.0.1:8000 node
 
 </details>
 
-## 배운 점과 다음 실험
+<a id="lessons"></a>
 
-- **검색과 답변을 따로 평가합니다.** 글을 찾고도 답하지 못한 경우에는 모델의 판단과 출처 검증 결과를 구분해 기록합니다.
-- **호출 비용과 지연을 함께 봅니다.** 프롬프트에 없는 약어와 무관한 질문을 늘려 재작성으로 얻은 근거와 추가 시간을 비교합니다.
+## 구현하며 배운 점
+
+- **자르는 크기보다 자르는 경계가 중요했습니다.** 질문은 본문에, 답은 댓글에 있는 경우가 많았습니다. 100자 단위로 자르면 답이 중간에서 끊겼고, 본문과 댓글을 나누자 조각 수는 절반(182 → 91)이 되면서도 적중은 유지됐습니다.
+- **재작성은 정확도와 시간을 바꾸는 선택이었습니다.** 항상 재작성하면 이미 찾을 수 있는 질문까지 0.8초에서 8.9초로 느려졌습니다. 원문 검색이 실패할 때만 재작성하도록 바꿨습니다.
+- **도구 정의는 한 곳에 있어야 했습니다.** MCP와 웹 Agent가 도구 명세를 따로 가지고 있을 때는 입력 검증이 경로마다 달랐습니다. Registry로 합친 뒤 6개 사례에서 두 경로의 결과가 같아졌습니다.
+- **모델이 말한 값보다 도구가 돌려준 값을 믿어야 했습니다.** 글 번호와 출처는 모델의 답변 문자열이 아니라 도구 결과의 ID에서만 가져오도록 해 `[#999]` 같은 잘못된 번호가 기록되지 않게 했습니다.
+
+<a id="limits"></a>
+
+## 한계점과 개선 아이디어
+
+| 한계 | 지금 상태 | 개선 아이디어 |
+| --- | --- | --- |
+| 새 글이 바로 검색되지 않음 | 저장 시 임베딩하지 않아 `python -m scripts.build_rag_index`를 다시 실행해야 함 | 저장 응답 후 `BackgroundTasks`로 해당 글만 색인 |
+| 검색이 전체 순회 | 매 검색마다 모든 청크 벡터를 DB에서 읽어 Python에서 내적 계산 | 글이 늘면 pgvector 인덱스로 DB에서 근사 검색 |
+| 응답이 느림 | AI 점검 1회 15.1초, 재작성이 겹친 요청은 최대 64.24초 | 단계별 진행 상황 스트리밍, 재작성 결과 캐시 |
+| 평가 규모가 작음 | 오프라인 5문항, Gemini 3문항 × 3회. ‘레이지로드’는 재작성 프롬프트의 예시이기도 함 | 프롬프트에 없는 약어와 무관한 질문을 늘려 재작성 효과와 추가 시간을 비교 |
+| 검색과 답변을 함께 평가 | 글을 찾고도 답하지 못한 경우의 원인을 나누지 않음 | 검색 적중, 모델의 `answerable`, 출처 검증 결과를 따로 기록 |
+| 글 상세의 AI 요약 | 화면에 버튼은 있지만 서버에 `/api/posts/{id}/summary` 경로가 없음 | Agent의 `get_post_comments`를 쓰는 요약 API 추가 |
+| 사용자 구분 없음 | 작성자 이름을 자유 입력 | 로그인과 작성자 권한 확인 |
 
 <a id="guide"></a>
 
-## 실행 가이드
+## 실행 방법과 환경 변수
 
-<details>
-<summary>Python 3.12와 Docker Compose로 실행하기</summary>
-
-프로젝트 루트에서 실행합니다. 기존 `.env`가 있다면 시드를 넣기 전에 대상 DB를 확인하세요.
+Python 3.12와 Docker Compose로 프로젝트 루트에서 실행합니다. 기존 `.env`가 있다면 시드를 넣기 전에 대상 DB를 확인하세요.
 
 ```bash
 python3.12 -m venv .venv
@@ -269,10 +351,9 @@ python -m app.mcp_server
 
 MCP 주소는 `http://127.0.0.1:8001/mcp`입니다. 서버는 Ctrl+C로, DB는 `docker compose down`으로 종료합니다.
 
-</details>
+<a id="api"></a>
 
-<details>
-<summary>게시글·댓글·AI 요청과 응답 보기</summary>
+## API 목록
 
 | 메서드 | 경로 | 입력 | 응답 |
 | --- | --- | --- | --- |
@@ -286,11 +367,9 @@ MCP 주소는 `http://127.0.0.1:8001/mcp`입니다. 서버는 Ctrl+C로, DB는 `
 
 [Swagger UI에서 실행하기](http://127.0.0.1:8000/docs)
 
-</details>
+<a id="data"></a>
 
-<details>
-<summary>데이터 구조 · PostgreSQL 테이블 관계</summary>
-
+## 데이터 구조
 
 ```mermaid
 erDiagram
@@ -301,8 +380,6 @@ erDiagram
 ```
 
 [테이블 정의](app/models/models.py)에서 게시글·댓글·태그와 검색 청크의 관계를 확인할 수 있습니다. 청크는 게시글 ID와 순번으로 구분하고, 텍스트·모델·차원 해시로 변경을 감지합니다.
-
-</details>
 
 <details>
 <summary>자동화 테스트 20개와 검색 실험 재현하기</summary>
