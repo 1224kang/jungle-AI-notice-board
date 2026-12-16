@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#19352d">
+  <title>AI 도우미 · 정글 게시판</title>
+  <link rel="stylesheet" href="/static/styles.css?v=agent">
+  <script src="/static/assistant.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#assistant">AI 도우미 바로가기</a>
+  <div class="layout">
+    <aside class="sidebar" aria-label="게시판 탐색">
+      <a class="brand navigation-button" href="/">
+        <span class="brand-mark" aria-hidden="true">J</span>
+        <span>정글 게시판</span>
+      </a>
+      <nav class="navigation" aria-label="화면 이동">
+        <a class="navigation-button" href="/">전체 게시글</a>
+        <a class="navigation-button" href="/assistant" aria-current="page">AI 도우미</a>
+        <a class="navigation-button" href="/agent">AI 에이전트</a>
+      </nav>
+    </aside>
+    <main class="workspace" id="assistant" tabindex="-1">
+      <div class="workspace-inner assistant-workspace">
+        <header>
+          <h1>AI 도우미</h1>
+          <p>게시판에 올라온 공지와 스터디 소식을 물어보세요.</p>
+        </header>
+        <form class="form assistant-form" id="assistant-form">
+          <label>질문
+            <textarea id="assistant-question" name="question" required maxlength="1000" rows="3" placeholder="예: 이번 주 팀 발표는 언제인가요?"></textarea>
+          </label>
+          <p class="form-message" id="assistant-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button class="button button-primary" type="submit">질문하기</button>
+          </div>
+        </form>
+        <section class="assistant-card" aria-labelledby="answer-heading">
+          <h2 id="answer-heading">답변</h2>
+          <p id="assistant-answer" role="status" aria-atomic="true">질문을 입력하면 여기에 답변이 표시됩니다.</p>
+        </section>
+        <section class="assistant-card" aria-labelledby="sources-heading">
+          <h2 id="sources-heading">참고 게시글</h2>
+          <p id="assistant-no-sources">참고 게시글이 여기에 표시됩니다.</p>
+          <ul id="assistant-sources"></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
