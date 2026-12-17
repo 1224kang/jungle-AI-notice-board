@@ -1,0 +1,92 @@
+[
+  {
+    "title": "스크롤 핸들러에 throttle 걸었더니 마지막 위치가 반영 안 돼요",
+    "author": "새벽코딩",
+    "tags": ["프론트엔드", "javascript"],
+    "body": "무한 스크롤에서 이벤트가 너무 자주 불려서 100ms 간격으로 묶었어요.\n그런데 빠르게 내리다 멈추면 마지막 위치에서 목록을 안 불러옵니다.",
+    "comments": [
+      {"body": "앞쪽 호출만 실행하는 설정이라 그래요. trailing 옵션을 켜야 간격이 끝난 뒤 마지막 이벤트가 한 번 더 실행돼요."}
+    ]
+  },
+  {
+    "title": "결제 요청을 재시도했더니 두 번 결제됐어요 (idempotency key)",
+    "author": "결제초보",
+    "tags": ["백엔드", "api"],
+    "body": "응답이 늦어서 클라이언트가 같은 결제 요청을 다시 보냈는데, 서버에서 두 건이 모두 승인됐습니다.\n네트워크 오류 때문에 재시도는 꼭 필요해요.",
+    "comments": [
+      {"body": "요청마다 고유 키를 붙이고, 서버는 이미 처리한 키가 다시 오면 저장해 둔 첫 응답을 그대로 돌려주세요. 그러면 여러 번 보내도 결과가 한 번 보낸 것과 같아요."}
+    ]
+  },
+  {
+    "title": "fork 직후 메모리 사용량이 거의 안 늘어나는 이유 (COW)",
+    "author": "커널탐험",
+    "tags": ["운영체제", "pintos"],
+    "body": "1GB 쓰는 프로세스에서 fork를 했는데 자식이 생겨도 전체 메모리가 바로 두 배가 되지 않아요.\n자식이 값을 바꾸기 시작하면 그때부터 조금씩 늘어납니다.",
+    "comments": [
+      {"body": "부모와 자식이 처음엔 같은 물리 페이지를 읽기 전용으로 공유하다가, 어느 한쪽이 쓰려고 할 때만 그 페이지를 복사해요. 그래서 바뀐 페이지만큼만 늘어나요."}
+    ]
+  },
+  {
+    "title": "게시글 목록 API에서 N+1 query가 터졌어요",
+    "author": "ORM러",
+    "tags": ["백엔드", "sqlalchemy"],
+    "body": "글 50개를 불러오는데 SQL 로그를 보니 쿼리가 51번 나가요.\n템플릿에서 글마다 작성자 이름을 출력하는 부분이 있습니다.",
+    "comments": [
+      {"body": "목록을 가져올 때 관계를 같이 불러오지 않아서 글마다 작성자를 따로 조회하는 거예요. selectinload나 joinedload로 처음부터 함께 불러오세요."}
+    ]
+  },
+  {
+    "title": "프론트에서 fetch하면 CORS policy에 막혀요",
+    "author": "풀스택지망",
+    "tags": ["프론트엔드", "fastapi"],
+    "body": "localhost:5173 화면에서 localhost:8000 API를 부르면 브라우저 콘솔에 blocked by CORS policy가 떠요.\nPostman으로는 잘 됩니다.",
+    "comments": [
+      {"body": "브라우저는 출처가 다른 응답을 서버가 허용한다고 알려 줘야 받아요. FastAPI에 CORSMiddleware를 추가하고 allow_origins에 프론트 주소를 넣으세요."}
+    ]
+  },
+  {
+    "title": "free 한 뒤에 포인터를 다시 쓰면 값이 이상해요 (dangling pointer)",
+    "author": "C언어새싹",
+    "tags": ["c", "메모리"],
+    "body": "malloc으로 받은 노드를 free 했는데, 다른 변수에 복사해 둔 주소로 다시 읽으니 쓰레기 값이 나와요.\n가끔은 멀쩡하게 나와서 더 헷갈립니다.",
+    "comments": [
+      {"body": "free 한 메모리는 다른 할당에 다시 쓰일 수 있어서 그 주소를 읽으면 결과를 보장할 수 없어요. free 직후 포인터를 NULL로 바꾸고 복사본도 같이 정리하세요."}
+    ]
+  },
+  {
+    "title": "page table을 4단계로 바꿨더니 느려져서 TLB miss를 확인해 봤어요",
+    "author": "커널탐험",
+    "tags": ["운영체제", "가상메모리"],
+    "body": "주소 변환을 4단계로 나눴더니 메모리 접근이 눈에 띄게 느려졌어요.\nperf로 보니 dTLB-load-misses 수치가 크게 늘어 있었습니다.",
+    "comments": [
+      {"body": "CPU는 최근 변환 결과를 작은 캐시에 저장해 두고, 거기 없을 때만 페이지 테이블을 단계별로 걸어 내려가요. 접근 범위가 넓으면 그 캐시를 자주 놓쳐서 느려져요."}
+    ]
+  },
+  {
+    "title": "var로 선언한 변수가 선언 전에 undefined로 찍혀요 (hoisting)",
+    "author": "JS입문",
+    "tags": ["javascript"],
+    "body": "console.log(a); var a = 3; 을 실행하면 에러가 아니라 undefined가 나와요.\nlet으로 바꾸면 ReferenceError가 납니다.",
+    "comments": [
+      {"body": "var 선언은 실행 전에 함수 맨 위로 끌어올려져 undefined로 초기화돼요. let과 const도 올라가긴 하지만 선언 줄 전까지는 접근할 수 없는 구간에 있어요."}
+    ]
+  },
+  {
+    "title": "timer_sleep을 busy waiting으로 짰더니 CPU가 100%예요",
+    "author": "핀토스장인",
+    "tags": ["pintos", "스레드"],
+    "body": "깨어날 시간이 될 때까지 while 문에서 thread_yield만 반복하게 했어요.\n테스트는 통과하는데 idle 틱이 0으로 나옵니다.",
+    "comments": [
+      {"body": "계속 돌면서 확인하면 할 일이 없어도 CPU를 차지해요. 스레드를 block 하고 sleep 리스트에 넣었다가, 타이머 인터럽트에서 시간이 된 스레드만 깨우세요."}
+    ]
+  },
+  {
+    "title": "priority scheduling에서 낮은 스레드가 영원히 실행되지 않아요 (starvation)",
+    "author": "핀토스장인",
+    "tags": ["pintos", "스케줄링"],
+    "body": "높은 우선순위 스레드가 계속 새로 들어오니 우선순위 낮은 스레드는 한 번도 CPU를 못 받아요.\n테스트 로그에 끝까지 출력이 없습니다.",
+    "comments": [
+      {"body": "오래 기다린 스레드의 우선순위를 조금씩 올려 주는 aging을 넣으면 결국 차례가 와요. MLFQS의 recent_cpu 계산도 같은 역할을 합니다."}
+    ]
+  }
+]
